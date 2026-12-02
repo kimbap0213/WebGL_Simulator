@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <meta http-equiv="Content-Type" content="text/html;charset=utf-8">
+        <title>Earth Simulator</title>
+        <script id="vertex-shader" type="x-shader/x-vertex">
+            attribute vec4 vPosition;
+            attribute vec4 vNormal;
+
+            uniform mat4 modelViewMatrix;
+            uniform mat4 projectionMatrix;
+
+            uniform sampler2D height;
+            uniform float heightScale;
+
+            varying vec4 fPosition;
+            varying vec4 fNormal;
+
+            float mod_1(float a) {
+                return a >= 1.0 ? a - 1.0 : (a <= 0.0 ? a + 1.0 : a);
+            }
+
+            float clamp_01(float a) {
+                return a > 1.0 ? 1.0 : (a < 0.0 ? 0.0 : a);
+            }
+
+            float get_height_texture(vec2 uv) {
+                return 1.0 - texture2D(height, uv).x * 2.0;
+            }
+            
+            vec2 position_to_uv(vec3 position) {
+                float horizontal_deg = mod_1(1.0 - ((degrees(atan(position.z, position.x)) + 180.0) / 360.0));
+                float vertical_deg = clamp_01((degrees(asin(position.y)) + 90.0) / 180.0);
+                return vec2(horizontal_deg, vertical_deg);
+            }
+
+            float get_height(vec3 position) {
+                vec2 uv = position_to_uv(position);
+                return get_height_texture(uv);
+            }
+
+            void main() {
+                vec4 position = vPosition * (1.0 + get_height(vPosition.xyz) * heightScale);
+                position.w = 1.0;
+                gl_Position = projectionMatrix * modelViewMatrix * position;
+                fPosition = vPosition;
+                fNormal = vNormal;
+            }
+        </script>
+        <script id="fragment-shader" type="x-shader/x-fragment">
+            precision mediump float;
+            
+            uniform vec4 waterDiffuseProduct;
+            uniform vec4 waterSpecularProduct;
+            uniform float waterShininess;
+
+            uniform vec4 groundDiffuseProduct;
+            uniform vec4 groundSpecularProduct;
+            uniform float groundShininess;
+
+            uniform vec4 snowDiffuseProduct;
+            uniform vec4 snowSpecularProduct;
+            uniform float snowShininess;
+
+            uniform vec3 lightPosition;
+            uniform vec3 eyePosition;
+
+            uniform sampler2D height;
+            uniform float applyNormal;
+            uniform float applyTexture;
+            uniform float applyShading;
+
+            varying vec4 fPosition;
+            varying vec4 fNormal;
+
+            float mod_1(float a) {
+                return a >= 1.0 ? a - 1.0 : (a < 0.0 ? a + 1.0 : a);
+            }
+
+            float clamp_01(float a) {
+                return a > 1.0 ? 1.0 : (a < 0.0 ? 0.0 : a);
+            }
+
+            float get_height_texture(vec2 uv) {
+                return 1.0 - texture2D(height, uv).r * 2.0;
+            }
+            
+            vec2 position_to_uv(vec3 position) {
+                float horizontal_deg = mod_1(1.0 - ((degrees(atan(position.z, position.x)) + 180.0) / 360.0));
+                float vertical_deg = clamp_01((degrees(asin(position.y)) + 90.0) / 180.0);
+                return vec2(horizontal_deg, vertical_deg);
+            }
+
+            float get_height(vec3 position) {
+                vec2 uv = position_to_uv(position);
+                return get_height_texture(uv);
+            }
+
+            vec2 get_gap(vec2 uv, float vertical_gap, float horizontal_gap) {
+                float origin = get_height_texture(uv);
+                float vertical = get_height_texture(vec2(uv.x, clamp_01(uv.y - vertical_gap)));
+                float horizontal = get_height_texture(vec2(mod_1(uv.x - horizontal_gap), uv.y));
+                return vec2(origin - horizontal, origin - vertical);
+            }
+
+            vec3 get_modified_normal(vec3 position, vec3 normal) {
+                float gap = 3.0 / 4096.0;
+                vec2 uv = position_to_uv(position);
+                vec2 height_normal = get_gap(uv, gap, gap) * 25.0;
+                float height_length = length(normal.xz);
+                vec3 new_normal = normal + vec3(normal.z, 0.0, -normal.x) * height_normal.x + vec3(0.0, height_length, 0.0) * height_normal.y;
+                return normalize(new_normal);
+            }
+
+            float get_light_normal_dot(vec3 light, vec3 origin_normal, vec3 modified_normal) {
+                float origin = dot(light, origin_normal);
+                float modified = dot(light, modified_normal);
+                float mixed = origin > 0.0 ? modified : mix(modified, origin, 1.0 - pow(1.0 + origin, 3.0));
+                return mixed;
+            }
+
+            float is_snow(float height, vec2 uv) {
+                float snow = 0.999;
+                float snow_bottom = 0.15;
+                float result = 0.0;
+                result = max(height > snow ? 1.0 : result, result);
+                result = max(uv.y < snow_bottom ? 1.0 : result, result);
+                return height < 0.0 ? 0.0 : result;
+            }
+
+            float is_ground(float height, vec2 uv) {
+                float ground = 0.0;
+                return height > ground ? 1.0 : 0.0;
+            }
+
+            void main() {
+                vec3 L = normalize(lightPosition);
+                vec3 E = normalize(eyePosition);
+                vec3 H = normalize(L + E);
+                vec3 N = applyNormal > 0.5 ? get_modified_normal(fPosition.xyz, fNormal.xyz) : fNormal.xyz;
+
+                vec2 uv = position_to_uv(fPosition.xyz);
+                float lnd = get_light_normal_dot(L, fNormal.xyz, N);
+                float h = get_height(fPosition.xyz);
+                float snow = is_snow(h, uv);
+                float ground = is_ground(h, uv);
+
+                vec4 targetDiffuse = mix(mix(waterDiffuseProduct, groundDiffuseProduct, ground), snowDiffuseProduct, snow);
+                vec4 targetSpecular = mix(mix(waterSpecularProduct, groundSpecularProduct, ground), snowSpecularProduct, snow);
+                float targetShininess = mix(mix(waterShininess, groundShininess, ground), snowShininess, snow);
+
+                targetDiffuse = applyTexture > 0.5 ? texture2D(height, uv) : targetDiffuse;
+                targetSpecular = applyTexture > 0.5 ? vec4(0.0, 0.0, 0.0, 1.0)  : targetDiffuse;
+
+                vec4 diffuse = max(lnd, 0.1) * targetDiffuse;
+                vec4 specular = lnd < 0.0 
+                                ? vec4(0.0, 0.0, 0.0, 1.0) 
+                                : pow(max(dot(N, H), 0.0), targetShininess) * targetSpecular;
+
+                vec4 fColor = diffuse + specular;
+                fColor.a = 1.0;
+
+                fColor = applyShading > 0.5 ? fColor : targetDiffuse;
+
+                gl_FragColor = fColor;
+            }
+        </script>
+        <script type="text/javascript" src="../Common/webgl-utils.js"></script>
+        <script type="text/javascript" src="../Common/initShaders.js"></script>
+        <script type="text/javascript" src="../Common/MV.js"></script>
+        <script type="text/javascript" src="Simulator.js"></script>
+    </head>
+    <body>
+        <div class="container">
+            <canvas id="gl-canvas" width="1024" height="1024">
+                Oops ... your browser doesn't support the HTML5 canvas element
+            </canvas>
+            <div>
+                <b>Eye</b>
+                <div class="container">
+                    <div>
+                        Vertical
+                        <br>
+                        <input id="eyeVertical" type="range" min="-1.57" max="1.57" step="0.01" value="0.00"/>
+                    </div>
+                    <div>
+                        Horizontal
+                        <br>
+                        <input id="eyeHorizontal" type="range" min="0.00" max="6.28" step="0.01" value="0.00"/>
+                    </div>
+                </div>
+                <hr>
+                <b>Light</b>
+                <div class="container">
+                    <div>
+                        Vertical
+                        <br>
+                        <input id="lightVertical" type="range" min="-3.14" max="3.14" step="0.01" value="0.00"/>
+                    </div>
+                    <div>
+                        Horizontal
+                        <br>
+                        <input id="lightHorizontal" type="range" min="0.00" max="6.28" step="0.01" value="0.00"/>
+                    </div>
+                </div>
+                <hr>
+                <b>Rotation Speed</b>
+                <div class="container">
+                    <div>
+                        Earth
+                        <br>
+                        <input id="earthSpeed" type="range" min="0.0" max="0.1" step="0.01" value="0.01"/>
+                    </div>
+                    <div>
+                        Light
+                        <br>
+                        <input id="lightSpeed" type="range" min="0.0" max="0.1" step="0.01" value="0.01"/>
+                    </div>
+                </div>
+                <hr>
+                <b>Modeling</b>
+                <div class="container">
+                    <div>
+                        Vertex Height
+                        <br>
+                        <input id="height" type="range" min="0" max="0.05" step="0.005" value="0.01"/>
+                    </div>
+                    <div>
+                        Vertex Quantity
+                        <br>
+                        <input id="quantity" type="range" min="10" max="100" step="10" value="50"/>
+                    </div>
+                </div>
+                <hr>
+                <b>Extra Option</b>
+                <div class="container">
+                    <div>
+                        Original Normal
+                        <input id="applyOriginalNormal" type="checkbox"/>
+                    </div>
+                    <div>
+                        Original Texture
+                        <input id="applyOriginalTexture" type="checkbox"/>
+                    </div>
+                    <div>
+                        Enable Shading
+                        <input id="applyShading" type="checkbox" checked/>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <input type="file" id="modeling" />
+        <style>
+            .container {
+                display: flex;
+                gap: 12px;
+            }
+        </style>
+    </body>
+</html>
