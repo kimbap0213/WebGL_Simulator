@@ -8,6 +8,7 @@ var points = [];
 var normals = [];
 var joints = [];
 var weights = [];
+var nodes = [];
 
 var normalBuffer, vertexBuffer;
 var vPosition, vNormal;
@@ -15,27 +16,12 @@ var vPosition, vNormal;
 var jointBuffer, weightBuffer;
 var vJoint, vWeight;
 
+var nodesLoc;
+
 var projectionMatrix = ortho(-1.50, 1.50, -1.50, 1.50, -5.00, 5.00);
 
 var lightDiffuse = vec4(1.0, 1.0, 1.0, 1.0);
 var lightSpecular = vec4(1.0, 1.0, 1.0, 1.0);
-
-var waterMaterialDiffuse = vec4(0.25, 0.25, 0.75, 1.0);
-var waterMaterialSpecular = vec4(0.5, 0.5, 1.0, 1.0);
-var waterMaterialShininess = 10.0;
-
-var groundMaterialDiffuse = vec4(0.05, 0.15, 0.05, 1.0);
-var groundMaterialSpecular = vec4(0.05, 0.25, 0.05, 1.0);
-var groundMaterialShininess = 2.0;
-
-var snowMaterialDiffuse = vec4(0.75, 0.75, 0.75, 1.0);
-var snowMaterialSpecular = vec4(0.8, 0.8, 0.8, 1.0);
-var snowMaterialShininess = 30.0;
-
-var heightLoc, height = 0.01;
-var applyNormalLoc, applyNormal = 1.0;
-var applyTextureLoc, applyTexture = 0.0;
-var applyShadingLoc, applyShading = 1.0;
 
 var light, lightLoc;
 var eye, eyeLoc;
@@ -45,9 +31,6 @@ var up = vec3(0.0, 1.0, 0.0);
 
 var eyeRotation = vec2(0.0, 0.0);
 var lightRotation = vec2(0.0, 0.0);
-
-var earthDelta = 0.01;
-var lightDelta = 0.01;
 
 const heightMap = new Image();
 const modelingByte = [];
@@ -96,7 +79,8 @@ function sliceBuffer(buffer) {
 
     console.log(modelJson);
 
-    setVertices();
+    initVertices();
+    initNodes();
 
     gl.bindBuffer(gl.ARRAY_BUFFER, normalBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(normals), gl.STATIC_DRAW);
@@ -122,6 +106,8 @@ function sliceBuffer(buffer) {
     gl.vertexAttribPointer(vWeight, 4, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(vWeight);
 
+    gl.uniformMatrix4fv(nodesLoc, false, flatten(nodes));
+
     console.log(normals);
     console.log(points);
     console.log(joints);
@@ -143,7 +129,7 @@ function setVertex(p, n, j, w, i, idx) {
     tris++;
 }
 
-function setVertices() {
+function initVertices() {
     var meshes = modelJson.meshes;
     tris = 0;
 
@@ -161,6 +147,43 @@ function setVertices() {
     }
 
     console.log(tris);
+}
+
+function initNodes() {
+    var nodes = modelJson.nodes;
+    var node = nodes[modelJson.scenes[0].nodes[0]];
+    var matrix = rotate(node.rotation[0], vec3(node.rotation[1], node.rotation[2], node.rotation[3]));
+    matrix = mult(matrix, scalem(node.scale));
+    nodes.push(matrix);
+
+    console.log(node.rotation);
+    
+    var children = node.children;
+    for (let i = 0; i < children.length; ++i) {
+        var child = nodes[children[i]];
+        if (child.skin != null)
+            continue;
+        setNodes(child, nodes, matrix);
+    }
+}
+
+function setNodes(node, nodes, matrix) {
+    console.log(node);
+    console.log(matrix);
+    matrix = mult(matrix, rotate(node.rotation[0], vec3(node.rotation[1], node.rotation[2], node.rotation[3])));
+    matrix = mult(matrix, translate(node.translation));
+    matrix = mult(matrix, scalem(node.scale));
+    nodes.push(matrix);
+
+    if (node.children) {
+        var children = node.children;
+        for (let i = 0; i < children.length; ++i) {
+            var child = nodes[children[i]];
+            if (child.skin)
+                continue;
+            setNodes(child, matrix);
+        }
+    }
 }
 
 function getBufferToVector3(idx) {
@@ -219,9 +242,6 @@ function init() {
 
     setAttributeLocation();
     setUniformLocation();
-
-    setHeightMap();
-    setEarthModel(50);
     setConstant();
 
     addEvent();
@@ -233,11 +253,6 @@ function render() {
 
     updateEyePosition();
     updateLightPosition();
-    
-    gl.uniform1f(heightLoc, height);
-    gl.uniform1f(applyNormalLoc, applyNormal);
-    gl.uniform1f(applyTextureLoc, applyTexture);
-    gl.uniform1f(applyShadingLoc, applyShading);
 
     for (let i = 0; i < points.length; i += 3) {
         gl.drawArrays(gl.TRIANGLES, i, 3);
@@ -254,64 +269,6 @@ function setHeightMap() {
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.uniform1i(gl.getUniformLocation(program, "height"), 0);
-}
-
-function setEarthModel(divide) {
-    points = [];
-    normals = [];
-
-    // var top = vec4(0, 1, 0, 1);
-    // var bottom = vec4(0, -1, 0, 1);
-    // var verticalAngle = Math.PI / divide;
-    // var horizontalAngle = 2 * Math.PI / divide;
-
-    // var before = [];
-    // var after = [];
-
-    // for (let i = 0; i < divide; i++) {
-    //     var y = Math.cos(verticalAngle);
-    //     var x = Math.sin(verticalAngle) * Math.cos(i * horizontalAngle);
-    //     var z = Math.sin(verticalAngle) * Math.sin(i * horizontalAngle);
-    //     before.push(vec4(x, y, z, 1));
-    // }
-
-    // for (let i = 0; i < divide; i++) {
-    //     setVertex(top, before[i % divide], before[(i + 1) % divide]);
-    // }
-
-    // for (let i = 2; i < divide; i++) {
-    //     after = [];
-        
-    //     for (let j = 0; j < divide; j++) {
-    //         var y = Math.cos(i * verticalAngle);
-    //         var x = Math.sin(i * verticalAngle) * Math.cos(j * horizontalAngle);
-    //         var z = Math.sin(i * verticalAngle) * Math.sin(j * horizontalAngle);
-    //         after.push(vec4(x, y, z, 1));
-    //     }
-
-    //     for (let j = 0; j < divide; j++) {
-    //         setVertex(before[j % divide], after[j % divide], before[(j + 1) % divide]);
-    //         setVertex(after[j % divide], after[(j + 1) % divide], before[(j + 1) % divide]);
-    //     }
-
-    //     before = after;
-    // }
-
-    // for (let i = 0; i < divide; i++) {
-    //     setVertex(before[i % divide], bottom, before[(i + 1) % divide]);
-    // }
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, normalBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, flatten(normals), gl.STATIC_DRAW);
-
-    gl.vertexAttribPointer(vNormal, 4, gl.FLOAT, false, 0, 0);
-    gl.enableVertexAttribArray(vNormal);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, flatten(points), gl.STATIC_DRAW);
-
-    gl.vertexAttribPointer(vPosition, 4, gl.FLOAT, false, 0, 0);
-    gl.enableVertexAttribArray(vPosition);
 }
 
 function updateEyePosition() {
@@ -345,47 +302,19 @@ function addEvent() {
     var eyeVertical = document.getElementById("eyeVertical");
     var lightHorizontal = document.getElementById("lightHorizontal");
     var lightVertical = document.getElementById("lightVertical");
-    var earthSpeed = document.getElementById("earthSpeed");
-    var lightSpeed = document.getElementById("lightSpeed");
-    var heightSlide = document.getElementById("height");
-    var quantity = document.getElementById("quantity");
-    var normalCheck = document.getElementById("applyOriginalNormal");
-    var textureCheck = document.getElementById("applyOriginalTexture");
-    var shadingCheck = document.getElementById("applyShading");
 
     eyeHorizontal.addEventListener('input', (e) => {
         eyeRotation[0] = e.target.valueAsNumber;
-    })
+    });
     eyeVertical.addEventListener('input', (e) => {
         eyeRotation[1] = e.target.valueAsNumber;
-    })
+    });
     lightHorizontal.addEventListener('input', (e) => {
         lightRotation[0] = e.target.valueAsNumber;
-    })
+    });
     lightVertical.addEventListener('input', (e) => {
         lightRotation[1] = e.target.valueAsNumber;
-    })
-    earthSpeed.addEventListener('input', (e) => {
-        earthDelta = e.target.valueAsNumber;
-    })
-    lightSpeed.addEventListener('input', (e) => {
-        lightDelta = e.target.valueAsNumber;
-    })
-    heightSlide.addEventListener('input', (e) => {
-        height = e.target.valueAsNumber;
-    })
-    quantity.addEventListener('input', (e) => {
-        setEarthModel(e.target.valueAsNumber);
-    })
-    normalCheck.addEventListener('change', (e) => {
-        applyNormal = e.target.checked ? 0.0 : 1.0;
-    })
-    textureCheck.addEventListener('change', (e) => {
-        applyTexture = e.target.checked ? 1.0 : 0.0;
-    })
-    shadingCheck.addEventListener('change', (e) => {
-        applyShading = e.target.checked ? 1.0 : 0.0;
-    })
+    });
 }
 
 function setAttributeLocation() {
@@ -404,33 +333,9 @@ function setUniformLocation() {
     modelViewMatrixLoc = gl.getUniformLocation(program, "modelViewMatrix");
     lightLoc = gl.getUniformLocation(program, "lightPosition");
     eyeLoc = gl.getUniformLocation(program, "eyePosition");
-    heightLoc = gl.getUniformLocation(program, "heightScale");
-    applyNormalLoc = gl.getUniformLocation(program, "applyNormal");
-    applyTextureLoc = gl.getUniformLocation(program, "applyTexture");
-    applyShadingLoc = gl.getUniformLocation(program, "applyShading");
+    nodesLoc = gl.getUniformLocation(program, "nodes");
 }
 
 function setConstant() {
-    var waterDiffuseProduct = mult(lightDiffuse, waterMaterialDiffuse);
-    var waterSpecularProduct = mult(lightSpecular, waterMaterialSpecular);
-
-    var groundDiffuseProduct = mult(lightDiffuse, groundMaterialDiffuse);
-    var groundSpecularProduct = mult(lightSpecular, groundMaterialSpecular);
-
-    var snowDiffuseProduct = mult(lightDiffuse, snowMaterialDiffuse);
-    var snowSpecularProduct = mult(lightSpecular, snowMaterialSpecular);
-
     gl.uniformMatrix4fv(gl.getUniformLocation(program, "projectionMatrix"), false, flatten(projectionMatrix));
-    
-    gl.uniform4fv(gl.getUniformLocation(program, "waterDiffuseProduct"), flatten(waterDiffuseProduct));
-    gl.uniform4fv(gl.getUniformLocation(program, "waterSpecularProduct"), flatten(waterSpecularProduct));
-    gl.uniform1f(gl.getUniformLocation(program, "waterShininess"), waterMaterialShininess);
-
-    gl.uniform4fv(gl.getUniformLocation(program, "groundDiffuseProduct"), flatten(groundDiffuseProduct));
-    gl.uniform4fv(gl.getUniformLocation(program, "groundSpecularProduct"), flatten(groundSpecularProduct));
-    gl.uniform1f(gl.getUniformLocation(program, "groundShininess"), groundMaterialShininess);
-
-    gl.uniform4fv(gl.getUniformLocation(program, "snowDiffuseProduct"), flatten(snowDiffuseProduct));
-    gl.uniform4fv(gl.getUniformLocation(program, "snowSpecularProduct"), flatten(snowSpecularProduct));
-    gl.uniform1f(gl.getUniformLocation(program, "snowShininess"), snowMaterialShininess);
 }
