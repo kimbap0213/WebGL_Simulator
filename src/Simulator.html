@@ -6,6 +6,8 @@
         <script id="vertex-shader" type="x-shader/x-vertex">
             attribute vec4 vPosition;
             attribute vec4 vNormal;
+            attribute vec4 vJoint;
+            attribute vec4 vWeight;
 
             uniform mat4 modelViewMatrix;
             uniform mat4 projectionMatrix;
@@ -40,6 +42,7 @@
             }
 
             void main() {
+                ivec4 idx = ivec4(vJoint);
                 vec4 position = vPosition * (1.0 + get_height(vPosition.xyz) * heightScale);
                 position.w = 1.0;
                 gl_Position = projectionMatrix * modelViewMatrix * position;
@@ -137,7 +140,7 @@
                 vec3 L = normalize(lightPosition);
                 vec3 E = normalize(eyePosition);
                 vec3 H = normalize(L + E);
-                vec3 N = applyNormal > 0.5 ? get_modified_normal(fPosition.xyz, fNormal.xyz) : fNormal.xyz;
+                vec3 N = fNormal.xyz;
 
                 vec2 uv = position_to_uv(fPosition.xyz);
                 float lnd = get_light_normal_dot(L, fNormal.xyz, N);
@@ -145,9 +148,9 @@
                 float snow = is_snow(h, uv);
                 float ground = is_ground(h, uv);
 
-                vec4 targetDiffuse = mix(mix(waterDiffuseProduct, groundDiffuseProduct, ground), snowDiffuseProduct, snow);
-                vec4 targetSpecular = mix(mix(waterSpecularProduct, groundSpecularProduct, ground), snowSpecularProduct, snow);
-                float targetShininess = mix(mix(waterShininess, groundShininess, ground), snowShininess, snow);
+                vec4 targetDiffuse = vec4(0.5, 0.5, 0.5, 1.0);
+                vec4 targetSpecular = vec4(0.5, 0.5, 0.5, 1.0);
+                float targetShininess = 1.0;
 
                 targetDiffuse = applyTexture > 0.5 ? texture2D(height, uv) : targetDiffuse;
                 targetSpecular = applyTexture > 0.5 ? vec4(0.0, 0.0, 0.0, 1.0)  : targetDiffuse;

@@ -6,11 +6,16 @@ var program;
 
 var points = [];
 var normals = [];
+var joints = [];
+var weights = [];
 
 var normalBuffer, vertexBuffer;
 var vPosition, vNormal;
 
-var projectionMatrix = ortho(-1.5, 1.5, -1.5, 1.5, -5.0, 5.0);
+var jointBuffer, weightBuffer;
+var vJoint, vWeight;
+
+var projectionMatrix = ortho(-1.50, 1.50, -1.50, 1.50, -5.00, 5.00);
 
 var lightDiffuse = vec4(1.0, 1.0, 1.0, 1.0);
 var lightSpecular = vec4(1.0, 1.0, 1.0, 1.0);
@@ -41,14 +46,13 @@ var up = vec3(0.0, 1.0, 0.0);
 var eyeRotation = vec2(0.0, 0.0);
 var lightRotation = vec2(0.0, 0.0);
 
-var earthElapsedTime = 0.0;
-var lightElapsedTime = 0.0;
 var earthDelta = 0.01;
 var lightDelta = 0.01;
 
 const heightMap = new Image();
 const modelingByte = [];
 let modelJson;
+let bufferViewer;
 
 window.onload = function loadImage() {
     heightMap.src = 'https://raw.githubusercontent.com/kimbap0213/ComputerGraphicsWorkspace/refs/heads/main/Earth/height_map.png';
@@ -67,61 +71,136 @@ window.onload = function loadImage() {
     })
 }
 
-function sliceBuffer(arrayBuffer) {
-    const view = new Uint8Array(arrayBuffer);
-    let start = 0;
-
-    for (let i = 0; i < view.length; ++i) {
-        if (view[i] === 10) {
-            if (view[i - 1] === 13) {
-                console.log("!!!???");
-            }
-            const end = (i > 0 && view[i - 1] === 13) ? i - 1 : i;
-            modelingByte.push(arrayBuffer.slice(start, end));
-            start = i + 1;
-        }
-    }
-
-    if (start < view.length) {
-        modelingByte.push(arrayBuffer.slice(start));
-    }
-
-    getModelJson(modelingByte[0]);
-}
-
-function getModelJson(arrayBuffer) {
-    const view = new Uint8Array(arrayBuffer);
+function sliceBuffer(buffer) {
     const decoder = new TextDecoder('utf-8');
-    let bracket_cnt = 0;
-    let start = 0;
-    let end = 0;
-    console.log(decoder.decode(arrayBuffer));
+    const view = new DataView(buffer);
 
-    for (let i = 0; i < view.length; ++i) {
-        if (view[i] === 123) {
-            if (start === 0) {
-                start = i;
-            }
-            bracket_cnt++;
-        }
+    const magic = view.getUint32(0, true);
+    console.log("magic: " + magic);
 
-        if (view[i] === 125) {
-            bracket_cnt--;
-            if (bracket_cnt == 0) {
-                end = i + 1;
-                break;
-            }
-        }
-    }
+    const version = view.getUint32(4, true);
+    const totalLength = view.getUint32(8, true);
+
+    const jsonLength = view.getUint32(12, true);
+    const jsonBytes = new Uint8Array(buffer, 20, jsonLength);
+    const jsonText = decoder.decode(jsonBytes);
+    modelJson = JSON.parse(jsonText);
+
+    modelingByte.push(jsonBytes);
     
-    console.log(decoder.decode(arrayBuffer.slice(start, end)));
-    modelJson = JSON.parse(decoder.decode(arrayBuffer.slice(start, end)));
+    const binOffset = 20 + jsonLength;
+    const binLength = view.getUint32(binOffset, true);
+    const binData = buffer.slice(binOffset + 8, binOffset + 8 + binLength);
+
+    modelingByte.push(binData);
 
     console.log(modelJson);
 
-    console.log(modelJson.meshes);
+    setVertices();
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, normalBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, flatten(normals), gl.STATIC_DRAW);
+
+    gl.vertexAttribPointer(vNormal, 4, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(vNormal);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, flatten(points), gl.STATIC_DRAW);
+
+    gl.vertexAttribPointer(vPosition, 4, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(vPosition);
+    
+    gl.bindBuffer(gl.ARRAY_BUFFER, jointBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, flatten(joints), gl.STATIC_DRAW);
+
+    gl.vertexAttribPointer(vJoint, 4, gl.UNSIGNED_SHORT, false, 0, 0);
+    gl.enableVertexAttribArray(vJoint);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, weightBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, flatten(weights), gl.STATIC_DRAW);
+
+    gl.vertexAttribPointer(vWeight, 4, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(vWeight);
+
+    console.log(normals);
+    console.log(points);
+    console.log(joints);
+    console.log(weights);
 }
 
+let tris = 0;
+
+function setVertex(p, n, j, w, i, idx) {
+    for (let k = 0; k < 3; ++k) {
+        var target = i[idx + k];
+
+        points.push(p[target]);
+        normals.push(n[target][0], n[target][1], n[target][2], 0);
+        joints.push(j[target]);
+        weights.push(w[target]);
+    }
+
+    tris++;
+}
+
+function setVertices() {
+    var meshes = modelJson.meshes;
+    tris = 0;
+
+    for (let i = 11; i < meshes.length; ++i) {
+        var prim = meshes[i].primitives[0];
+        var points = getBufferToVector3(modelJson.accessors[prim.attributes.POSITION].bufferView);
+        var normals = getBufferToVector3(modelJson.accessors[prim.attributes.NORMAL].bufferView);
+        var joints = getBufferToIntegerVector4(modelJson.accessors[prim.attributes.JOINTS_0].bufferView);
+        var weights = getBufferToVector4(modelJson.accessors[prim.attributes.WEIGHTS_0].bufferView);
+        var indices = getBufferToScalar(modelJson.accessors[prim.indices].bufferView);
+
+        for (let j = 0; j < indices.length; j += 3) {
+            setVertex(points, normals, joints, weights, indices, j);
+        }
+    }
+
+    console.log(tris);
+}
+
+function getBufferToVector3(idx) {
+    var start = modelJson.bufferViews[idx].byteOffset;
+    var length = modelJson.bufferViews[idx].byteLength;
+    var buf = new Float32Array(modelingByte[1].slice(start, start + length));
+    var arr = [];
+    for (let i = 0; i < buf.length; i += 3) {
+        arr.push(vec3(buf[i], buf[i + 1], buf[i + 2]));
+    }
+    return arr;
+}
+
+function getBufferToVector4(idx) {
+    var start = modelJson.bufferViews[idx].byteOffset;
+    var length = modelJson.bufferViews[idx].byteLength;
+    var buf = new Float32Array(modelingByte[1].slice(start, start + length));
+    var arr = [];
+    for (let i = 0; i < buf.length; i += 4) {
+        arr.push(vec4(buf[i], buf[i + 1], buf[i + 2], buf[i + 3]));
+    }
+    return arr;
+}
+
+function getBufferToIntegerVector4(idx) {
+    var start = modelJson.bufferViews[idx].byteOffset;
+    var length = modelJson.bufferViews[idx].byteLength;
+    var buf = new Uint8Array(modelingByte[1].slice(start, start + length));
+    var arr = [];
+    for (let i = 0; i < buf.length; i += 4) {
+        arr.push(vec4(buf[i], buf[i + 1], buf[i + 2], buf[i + 3]));
+    }
+    return arr;
+}
+
+function getBufferToScalar(idx) {
+    var start = modelJson.bufferViews[idx].byteOffset;
+    var length = modelJson.bufferViews[idx].byteLength;
+    return new Uint16Array(modelingByte[1].slice(start, start + length));
+}
 
 function init() {
     canvas = document.getElementById("gl-canvas");
@@ -177,60 +256,50 @@ function setHeightMap() {
     gl.uniform1i(gl.getUniformLocation(program, "height"), 0);
 }
 
-function setVertex(a, b, c) {
-    points.push(a);
-    points.push(b);
-    points.push(c);
-
-    normals.push(a[0], a[1], a[2], 0);
-    normals.push(b[0], b[1], b[2], 0);
-    normals.push(c[0], c[1], c[2], 0);
-}
-
 function setEarthModel(divide) {
     points = [];
     normals = [];
 
-    var top = vec4(0, 1, 0, 1);
-    var bottom = vec4(0, -1, 0, 1);
-    var verticalAngle = Math.PI / divide;
-    var horizontalAngle = 2 * Math.PI / divide;
+    // var top = vec4(0, 1, 0, 1);
+    // var bottom = vec4(0, -1, 0, 1);
+    // var verticalAngle = Math.PI / divide;
+    // var horizontalAngle = 2 * Math.PI / divide;
 
-    var before = [];
-    var after = [];
+    // var before = [];
+    // var after = [];
 
-    for (let i = 0; i < divide; i++) {
-        var y = Math.cos(verticalAngle);
-        var x = Math.sin(verticalAngle) * Math.cos(i * horizontalAngle);
-        var z = Math.sin(verticalAngle) * Math.sin(i * horizontalAngle);
-        before.push(vec4(x, y, z, 1));
-    }
+    // for (let i = 0; i < divide; i++) {
+    //     var y = Math.cos(verticalAngle);
+    //     var x = Math.sin(verticalAngle) * Math.cos(i * horizontalAngle);
+    //     var z = Math.sin(verticalAngle) * Math.sin(i * horizontalAngle);
+    //     before.push(vec4(x, y, z, 1));
+    // }
 
-    for (let i = 0; i < divide; i++) {
-        setVertex(top, before[i % divide], before[(i + 1) % divide]);
-    }
+    // for (let i = 0; i < divide; i++) {
+    //     setVertex(top, before[i % divide], before[(i + 1) % divide]);
+    // }
 
-    for (let i = 2; i < divide; i++) {
-        after = [];
+    // for (let i = 2; i < divide; i++) {
+    //     after = [];
         
-        for (let j = 0; j < divide; j++) {
-            var y = Math.cos(i * verticalAngle);
-            var x = Math.sin(i * verticalAngle) * Math.cos(j * horizontalAngle);
-            var z = Math.sin(i * verticalAngle) * Math.sin(j * horizontalAngle);
-            after.push(vec4(x, y, z, 1));
-        }
+    //     for (let j = 0; j < divide; j++) {
+    //         var y = Math.cos(i * verticalAngle);
+    //         var x = Math.sin(i * verticalAngle) * Math.cos(j * horizontalAngle);
+    //         var z = Math.sin(i * verticalAngle) * Math.sin(j * horizontalAngle);
+    //         after.push(vec4(x, y, z, 1));
+    //     }
 
-        for (let j = 0; j < divide; j++) {
-            setVertex(before[j % divide], after[j % divide], before[(j + 1) % divide]);
-            setVertex(after[j % divide], after[(j + 1) % divide], before[(j + 1) % divide]);
-        }
+    //     for (let j = 0; j < divide; j++) {
+    //         setVertex(before[j % divide], after[j % divide], before[(j + 1) % divide]);
+    //         setVertex(after[j % divide], after[(j + 1) % divide], before[(j + 1) % divide]);
+    //     }
 
-        before = after;
-    }
+    //     before = after;
+    // }
 
-    for (let i = 0; i < divide; i++) {
-        setVertex(before[i % divide], bottom, before[(i + 1) % divide]);
-    }
+    // for (let i = 0; i < divide; i++) {
+    //     setVertex(before[i % divide], bottom, before[(i + 1) % divide]);
+    // }
 
     gl.bindBuffer(gl.ARRAY_BUFFER, normalBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(normals), gl.STATIC_DRAW);
@@ -246,10 +315,8 @@ function setEarthModel(divide) {
 }
 
 function updateEyePosition() {
-    earthElapsedTime += earthDelta;
-
-    var horizontalCos = Math.cos(eyeRotation[0] + earthElapsedTime);
-    var horizontalSin = Math.sin(eyeRotation[0] + earthElapsedTime);
+    var horizontalCos = Math.cos(eyeRotation[0]);
+    var horizontalSin = Math.sin(eyeRotation[0]);
     var verticalCos = Math.cos(eyeRotation[1]);
     var verticalSin = Math.sin(eyeRotation[1]);
 
@@ -263,10 +330,8 @@ function updateEyePosition() {
 }
 
 function updateLightPosition() {
-    lightElapsedTime += lightDelta;
-
-    var horizontalCos = Math.cos(lightRotation[0] + lightElapsedTime);
-    var horizontalSin = Math.sin(lightRotation[0] + lightElapsedTime);
+    var horizontalCos = Math.cos(lightRotation[0]);
+    var horizontalSin = Math.sin(lightRotation[0]);
     var verticalCos = Math.cos(lightRotation[1]);
     var verticalSin = Math.sin(lightRotation[1]);
 
@@ -326,9 +391,13 @@ function addEvent() {
 function setAttributeLocation() {
     normalBuffer = gl.createBuffer();
     vertexBuffer = gl.createBuffer();
+    jointBuffer = gl.createBuffer();
+    weightBuffer = gl.createBuffer();
 
     vNormal = gl.getAttribLocation(program, "vNormal");
     vPosition = gl.getAttribLocation(program, "vPosition");
+    vJoint = gl.getAttribLocation(program, "vJoint");
+    vWeight = gl.getAttribLocation(program, "vWeight");
 }
 
 function setUniformLocation() {
