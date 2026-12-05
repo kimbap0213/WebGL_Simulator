@@ -8,12 +8,16 @@
             attribute vec4 vNormal;
             attribute vec4 vJoint;
             attribute vec4 vWeight;
+            attribute vec2 vCoord;
+            attribute float vMaterial;
 
             uniform mat4 modelViewMatrix;
             uniform mat4 projectionMatrix;
             uniform mat4 vNodes[100];
 
             varying vec4 fNormal;
+            varying vec2 fCoord;
+            varying float fMaterial;
 
             mat4 getModelView() {
                 ivec4 idx = ivec4(vJoint);
@@ -26,6 +30,8 @@
                 position.w = 1.0;
                 gl_Position = projectionMatrix * modelViewMatrix * position;
                 fNormal = normalize(vec4(vNormal.xyz, 0.0));
+                fCoord = vCoord;
+                fMaterial = vMaterial;
             }
         </script>
         <script id="fragment-shader" type="x-shader/x-fragment">
@@ -33,8 +39,25 @@
 
             uniform vec3 lightPosition;
             uniform vec3 eyePosition;
+            uniform sampler2D textures[6];
 
             varying vec4 fNormal;
+            varying vec2 fCoord;
+            varying float fMaterial;
+
+            vec4 get_texture() {
+                if (fMaterial < 0.5)
+                    return texture2D(textures[0], fCoord);
+                else if (fMaterial < 1.5)
+                    return texture2D(textures[1], fCoord);
+                else if (fMaterial < 2.5)
+                    return texture2D(textures[2], fCoord);
+                else if (fMaterial < 3.5)
+                    return texture2D(textures[3], fCoord);
+                else if (fMaterial < 4.5)
+                    return texture2D(textures[4], fCoord);
+                return texture2D(textures[5], fCoord);
+            }
 
             void main() {
                 vec3 L = normalize(lightPosition);
@@ -44,16 +67,14 @@
 
                 float lnd = dot(L, N);
 
-                vec4 targetDiffuse = vec4(0.5, 0.5, 0.5, 1.0);
-                vec4 targetSpecular = vec4(0.5, 0.5, 0.5, 1.0);
+                vec4 targetDiffuse = get_texture();
+                // targetDiffuse = vec4(fCoord.xy, 1, 1);
                 float targetShininess = 1.0;
 
                 vec4 diffuse = max(lnd, 0.1) * targetDiffuse;
-                vec4 specular = lnd < 0.0 
-                                ? vec4(0.0, 0.0, 0.0, 1.0) 
-                                : pow(max(dot(N, H), 0.0), targetShininess) * targetSpecular;
+                diffuse = targetDiffuse;
 
-                vec4 fColor = diffuse + specular;
+                vec4 fColor = diffuse;
                 fColor.a = 1.0;
 
                 gl_FragColor = fColor;
