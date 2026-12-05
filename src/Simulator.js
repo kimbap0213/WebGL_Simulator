@@ -12,6 +12,8 @@ var coords = [];
 var materials = [];
 
 var nodes = [];
+var animations = [];
+var jointsIndices = [];
 
 var normalBuffer, vertexBuffer;
 var vPosition, vNormal;
@@ -26,6 +28,7 @@ var nodesLoc;
 
 // var projectionMatrix = ortho(-1.50, 1.50, -1.50, 1.50, -5.00, 5.00);
 var projectionMatrix = ortho(-150, 150, -150, 150, -500, 500);
+// var projectionMatrix = ortho(-1500, 1500, -1500, 1500, -5000, 5000);
 
 var lightDiffuse = vec4(1.0, 1.0, 1.0, 1.0);
 var lightSpecular = vec4(1.0, 1.0, 1.0, 1.0);
@@ -120,12 +123,58 @@ async function sliceBuffer(buffer) {
     gl.vertexAttribPointer(vMaterial, 1, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(vMaterial);
 
-    console.log(nodes);
-    console.log(flattenMat4(nodes));
+    initAnimation();
 
-    gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(nodes));
+    invokeAnimation(0, 0);
+
+    // gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(nodes));
+    // gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(invokeAnimation(0, 0)));
 
     render();
+}
+
+function initAnimation() {
+
+    for (let i = 0; i < modelJson.animations.length; ++i) {
+        var channels = modelJson.animations[i].channels;
+        var samplers = modelJson.animations[i].samplers;
+        var tmp = [];
+        tmp.length = nodes.length;
+
+        for (let i = 0; i < channels.length; ++i) {
+            var sampler = samplers[channels[i].sampler];
+            var input = getBufferFromAcc(sampler.input);
+            var output = getBufferFromAcc(sampler.output);
+            var target = channels[i].target;
+            
+            if (!tmp[target.node]) {
+                tmp[target.node] = [];
+                tmp[target.node].length = 3;
+            }
+
+            switch(target.path) {
+                case "translation":
+                    tmp[target.node][0] = [input, output];
+                    break;
+                case "rotation":
+                    tmp[target.node][1] = [input, output];
+                    break;
+                case "scale":
+                    tmp[target.node][2] = [input, output];
+                    break;
+                default:
+                    console.error(channels[i].sampler);
+                    return;
+            }
+        }
+
+        animations.push(tmp);
+    }
+}
+
+function invokeAnimation(idx, time) {
+    var anim = animations[idx];
+    initNodes(anim, time);
 }
 
 async function initMaterials() {
@@ -178,12 +227,12 @@ function initVertices() {
 
     for (let i = 0; i < meshes.length; ++i) {
         var prim = meshes[i].primitives[0];
-        var points = getBufferToVector3(modelJson.accessors[prim.attributes.POSITION].bufferView);
-        var normals = getBufferToVector3(modelJson.accessors[prim.attributes.NORMAL].bufferView);
-        var joints = getBufferToIntegerVector4(modelJson.accessors[prim.attributes.JOINTS_0].bufferView);
-        var weights = getBufferToVector4(modelJson.accessors[prim.attributes.WEIGHTS_0].bufferView);
-        var coords = getBufferToVector2(modelJson.accessors[prim.attributes.TEXCOORD_0].bufferView);
-        var indices = getBufferToScalar(modelJson.accessors[prim.indices].bufferView);
+        var points = getBufferFromAcc(prim.attributes.POSITION);
+        var normals = getBufferFromAcc(prim.attributes.NORMAL);
+        var joints = getBufferFromAcc(prim.attributes.JOINTS_0);
+        var weights = getBufferFromAcc(prim.attributes.WEIGHTS_0);
+        var coords = getBufferFromAcc(prim.attributes.TEXCOORD_0);
+        var indices = getBufferFromAcc(prim.indices);
         var material = prim.material;
 
         for (let j = 0; j < indices.length; j += 3) {
@@ -194,51 +243,113 @@ function initVertices() {
     console.log(`tris: ${tris}`);
 }
 
-function addNode(matrix, inv, idx, joints) {
-    var jointIdx = joints.indexOf(idx);
+function addNode(matrix, inv, idx) {
+    var jointIdx = jointsIndices.indexOf(idx);
     if (jointIdx !== -1) {
         nodes[jointIdx] = mult(matrix, inv[jointIdx]);
     }
 }
 
-function initNodes() {
+function initNodes(anim, time) {
     var skins = modelJson.skins[0];
-    var inv = getBufferToMat4(modelJson.accessors[skins.inverseBindMatrices].bufferView);
-    var joints = skins.joints;
+    var inv = getBufferFromAcc(skins.inverseBindMatrices);
+    jointsIndices = skins.joints;
 
-    console.log(inv);
     nodes = [];
-    nodes.length = joints.length;
+    nodes.length = jointsIndices.length;
 
     var nodeArray = modelJson.nodes;
     var idx = modelJson.scenes[0].nodes[0];
 
-    setNodes(idx, nodeArray, mat4(), inv, joints);
+    setNodes(idx, nodeArray, mat4(), inv, anim, time);
 }
 
-function setNodes(idx, nodeArray, matrix, inv, joints) {
+function setNodes(idx, nodeArray, matrix, inv, anim, time) {
     var node = nodeArray[idx];
 
-    if (node.translation)
-        matrix = mult(matrix, translate(node.translation));
-    if (node.rotation)
-        matrix = mult(matrix, quaternion(node.rotation));
-    if (node.scale)
-        matrix = mult(matrix, scalem(node.scale[0], node.scale[1], node.scale[2]));
+    if (anim && anim[idx]) {
+        if (anim[idx][0][1][time])
+            matrix = mult(matrix, translate(anim[idx][0][1][time]));
+        if (anim[idx][1][1][time])
+            matrix = mult(matrix, quaternion(anim[idx][1][1][time]));
+        if (anim[idx][2][1][time])
+            matrix = mult(matrix, scalev(anim[idx][2][1][time]));
+    }
+    else {
+        if (node.translation)
+            matrix = mult(matrix, translate(node.translation));
+        if (node.rotation)
+            matrix = mult(matrix, quaternion(node.rotation));
+        if (node.scale)
+            matrix = mult(matrix, scalev(node.scale));
+    }
 
-    addNode(matrix, inv, idx, joints);
+    addNode(matrix, inv, idx);
 
     if (node.children) {
         for (let i = 0; i < node.children.length; ++i) {
-            setNodes(node.children[i], nodeArray, structuredClone(matrix), inv, joints);
+            setNodes(node.children[i], nodeArray, matrix, inv, anim, time);
         }
     }
 }
 
-function getBufferToFloat(idx) {
-    var start = modelJson.bufferViews[idx].byteOffset;
-    var length = modelJson.bufferViews[idx].byteLength;
-    return new Float32Array(modelingByte[1].slice(start, start + length));
+function getBufferFromAcc(idx) {
+    var acc = modelJson.accessors[idx];
+    var view = modelJson.bufferViews[acc.bufferView];
+    var buffer = modelingByte[1].slice(view.byteOffset, view.byteOffset + view.byteLength);
+    var bytes;
+
+    switch (acc.componentType) {
+        case 5120:
+            bytes = new Int8Array(buffer);
+            break;
+        case 5121:
+            bytes = new Uint8Array(buffer);
+            break;
+        case 5122:
+            bytes = new Int16Array(buffer);
+            break;
+        case 5123:
+            bytes = new Uint16Array(buffer);
+            break;
+        case 5125:
+            bytes = new Uint32Array(buffer);
+            break;
+        case 5126:
+            bytes = new Float32Array(buffer);
+            break;
+        default:
+            console.error(acc);
+            return null;
+    }
+
+    var arr = [];
+
+    switch (acc.type) {
+        case "SCALAR":
+            return bytes;
+        case "VEC2":
+            for (let i = 0; i < bytes.length; i += 2) 
+                arr.push(vec2(bytes[i], bytes[i + 1]));
+            break;
+        case "VEC3":
+            for (let i = 0; i < bytes.length; i += 3) 
+                arr.push(vec3(bytes[i], bytes[i + 1], bytes[i + 2]));
+            break;
+        case "VEC4":
+            for (let i = 0; i < bytes.length; i += 4) 
+                arr.push(vec4(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]));
+            break;
+        case "MAT4":
+            for (let i = 0; i < bytes.length; i += 16)
+                arr.push(toMat4(bytes, i));
+            break;
+        default:
+            console.error(acc);
+            return null;
+    }
+
+    return arr;
 }
 
 async function getImage(idx) {
@@ -251,56 +362,6 @@ async function getImage(idx) {
     return await createImageBitmap(blob);
 }
 
-function getBufferToVector2(idx) {
-    var start = modelJson.bufferViews[idx].byteOffset;
-    var length = modelJson.bufferViews[idx].byteLength;
-    var buf = new Float32Array(modelingByte[1].slice(start, start + length));
-    var arr = [];
-    for (let i = 0; i < buf.length; i += 2) {
-        arr.push(vec2(buf[i], buf[i + 1]));
-    }
-    return arr;
-}
-
-function getBufferToVector3(idx) {
-    var start = modelJson.bufferViews[idx].byteOffset;
-    var length = modelJson.bufferViews[idx].byteLength;
-    var buf = new Float32Array(modelingByte[1].slice(start, start + length));
-    var arr = [];
-    for (let i = 0; i < buf.length; i += 3) {
-        arr.push(vec3(buf[i], buf[i + 1], buf[i + 2]));
-    }
-    return arr;
-}
-
-function getBufferToVector4(idx) {
-    var start = modelJson.bufferViews[idx].byteOffset;
-    var length = modelJson.bufferViews[idx].byteLength;
-    var buf = new Float32Array(modelingByte[1].slice(start, start + length));
-    var arr = [];
-    for (let i = 0; i < buf.length; i += 4) {
-        arr.push(vec4(buf[i], buf[i + 1], buf[i + 2], buf[i + 3]));
-    }
-    return arr;
-}
-
-function getBufferToIntegerVector4(idx) {
-    var start = modelJson.bufferViews[idx].byteOffset;
-    var length = modelJson.bufferViews[idx].byteLength;
-    var buf = new Uint8Array(modelingByte[1].slice(start, start + length));
-    var arr = [];
-    for (let i = 0; i < buf.length; i += 4) {
-        arr.push(vec4(buf[i], buf[i + 1], buf[i + 2], buf[i + 3]));
-    }
-    return arr;
-}
-
-function getBufferToScalar(idx) {
-    var start = modelJson.bufferViews[idx].byteOffset;
-    var length = modelJson.bufferViews[idx].byteLength;
-    return new Uint16Array(modelingByte[1].slice(start, start + length));
-}
-
 function flattenMat4(arr) {
     var tmp = new Float32Array(arr.length * 16);
 
@@ -310,18 +371,6 @@ function flattenMat4(arr) {
                 tmp[i * 16 + j + k * 4] = arr[i][j][k];
 
     return tmp;
-}
-
-function getBufferToMat4(idx) {
-    console.log(idx);
-    var start = modelJson.bufferViews[idx].byteOffset;
-    var length = modelJson.bufferViews[idx].byteLength;
-    var buf = new Float32Array(modelingByte[1].slice(start, start + length));
-    var arr = [];
-    for (let i = 0; i < buf.length; i += 16) {
-        arr.push(toMat4(buf, i));
-    }
-    return arr;
 }
 
 function toMat4(arr, idx) {
@@ -340,6 +389,10 @@ function quaternion(q) {
                 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
                 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0,
                 0, 0, 0, 1);
+}
+
+function scalev(v) {
+    return scalem(v[0], v[1], v[2]);
 }
 
 function init() {
@@ -364,17 +417,21 @@ function init() {
     addEvent();
 }
 
+var t = 0;
+
 function render() {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    invokeAnimation(0, t)
+    gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(nodes));
+
+    t = (t + 1) % animations[0].length;
 
     updateEyePosition();
     updateLightPosition();
+    
+    gl.drawArrays(gl.TRIANGLES, 0, points.length);
 
-    for (let i = 0; i < points.length; i += 3) {
-        gl.drawArrays(gl.TRIANGLES, i, 3);
-    }
-
-    // requestAnimationFrame(render);
+    requestAnimationFrame(render);
 }
 
 function updateEyePosition() {
