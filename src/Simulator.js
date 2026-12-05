@@ -18,7 +18,7 @@ var vJoint, vWeight;
 
 var nodesLoc;
 
-var projectionMatrix = ortho(-1.50, 1.50, -1.50, 1.50, -5.00, 5.00);
+var projectionMatrix = ortho(-150, 150, -150, 150, -500, 500);
 
 var lightDiffuse = vec4(1.0, 1.0, 1.0, 1.0);
 var lightSpecular = vec4(1.0, 1.0, 1.0, 1.0);
@@ -32,15 +32,11 @@ var up = vec3(0.0, 1.0, 0.0);
 var eyeRotation = vec2(0.0, 0.0);
 var lightRotation = vec2(0.0, 0.0);
 
-const heightMap = new Image();
 const modelingByte = [];
 let modelJson;
 let bufferViewer;
 
 window.onload = function loadImage() {
-    heightMap.src = 'https://raw.githubusercontent.com/kimbap0213/ComputerGraphicsWorkspace/refs/heads/main/Earth/height_map.png';
-    heightMap.crossOrigin = 'anonymous';
-    heightMap.addEventListener('load', init);
 
     document.getElementById('modeling').addEventListener('change', (e) => {
         const file = e.target.files[0];
@@ -48,6 +44,7 @@ window.onload = function loadImage() {
 
         const reader = new FileReader();
         reader.onload = (event) => {
+            init();
             sliceBuffer(event.target.result);
         }
         reader.readAsArrayBuffer(file);
@@ -91,13 +88,13 @@ function sliceBuffer(buffer) {
     gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(points), gl.STATIC_DRAW);
 
-    gl.vertexAttribPointer(vPosition, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribPointer(vPosition, 3, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(vPosition);
     
     gl.bindBuffer(gl.ARRAY_BUFFER, jointBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(joints), gl.STATIC_DRAW);
 
-    gl.vertexAttribPointer(vJoint, 4, gl.UNSIGNED_SHORT, false, 0, 0);
+    gl.vertexAttribPointer(vJoint, 4, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(vJoint);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, weightBuffer);
@@ -112,6 +109,9 @@ function sliceBuffer(buffer) {
     console.log(points);
     console.log(joints);
     console.log(weights);
+    console.log(nodes);
+
+    render();
 }
 
 let tris = 0;
@@ -133,7 +133,7 @@ function initVertices() {
     var meshes = modelJson.meshes;
     tris = 0;
 
-    for (let i = 11; i < meshes.length; ++i) {
+    for (let i = 0; i < meshes.length; ++i) {
         var prim = meshes[i].primitives[0];
         var points = getBufferToVector3(modelJson.accessors[prim.attributes.POSITION].bufferView);
         var normals = getBufferToVector3(modelJson.accessors[prim.attributes.NORMAL].bufferView);
@@ -150,38 +150,38 @@ function initVertices() {
 }
 
 function initNodes() {
-    var nodes = modelJson.nodes;
-    var node = nodes[modelJson.scenes[0].nodes[0]];
-    var matrix = rotate(node.rotation[0], vec3(node.rotation[1], node.rotation[2], node.rotation[3]));
+    var nodeArray = modelJson.nodes;
+    var node = nodeArray[modelJson.scenes[0].nodes[0]];
+    var matrix = quaternion(node.rotation);
     matrix = mult(matrix, scalem(node.scale));
     nodes.push(matrix);
-
-    console.log(node.rotation);
     
     var children = node.children;
     for (let i = 0; i < children.length; ++i) {
-        var child = nodes[children[i]];
+        var child = nodeArray[children[i]];
         if (child.skin != null)
             continue;
-        setNodes(child, nodes, matrix);
+        setNodes(child, nodeArray, structuredClone(matrix));
     }
 }
 
-function setNodes(node, nodes, matrix) {
-    console.log(node);
-    console.log(matrix);
-    matrix = mult(matrix, rotate(node.rotation[0], vec3(node.rotation[1], node.rotation[2], node.rotation[3])));
-    matrix = mult(matrix, translate(node.translation));
-    matrix = mult(matrix, scalem(node.scale));
+function setNodes(node, nodeArray, matrix) {
+    if (node.rotation != null)
+        matrix = mult(matrix, quaternion(node.rotation));
+    if (node.translation != null)
+        matrix = mult(matrix, translate(node.translation));
+    if (node.scale != null)
+        matrix = mult(matrix, scalem(node.scale));
+
     nodes.push(matrix);
 
     if (node.children) {
         var children = node.children;
         for (let i = 0; i < children.length; ++i) {
-            var child = nodes[children[i]];
-            if (child.skin)
+            var child = nodeArray[children[i]];
+            if (child.skin != null)
                 continue;
-            setNodes(child, matrix);
+            setNodes(child, nodeArray, structuredClone(matrix));
         }
     }
 }
@@ -225,6 +225,24 @@ function getBufferToScalar(idx) {
     return new Uint16Array(modelingByte[1].slice(start, start + length));
 }
 
+function getBufferToMat4(idx) {
+    var start = modelJson.bufferView[idx].byteOffset;
+    var length = modelJson.bufferView[idx].byteLength;
+    var buf = new Float32Array(modelingByte[1].slice(start, start + length));
+    var arr = [];
+    for (let i = 0; i < buf.length; i += 16) {
+        arr.push(toMat4(buf, i));
+    }
+    return arr;
+}
+
+function toMat4(arr, idx) {
+    return mat4(arr[idx], arr[idx + 4], arr[idx + 8], arr[idx + 12],
+                arr[idx + 1], arr[idx + 5], arr[idx + 9], arr[idx + 13],
+                arr[idx + 2], arr[idx + 6], arr[idx + 10], arr[idx + 14],
+                arr[idx + 3], arr[idx + 7], arr[idx + 11], arr[idx + 15]);
+}
+
 function init() {
     canvas = document.getElementById("gl-canvas");
 
@@ -245,7 +263,6 @@ function init() {
     setConstant();
 
     addEvent();
-    render();
 }
 
 function render() {
@@ -259,16 +276,6 @@ function render() {
     }
 
     requestAnimationFrame(render);
-}
-
-function setHeightMap() {
-    var texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, heightMap);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.uniform1i(gl.getUniformLocation(program, "height"), 0);
 }
 
 function updateEyePosition() {
@@ -333,7 +340,7 @@ function setUniformLocation() {
     modelViewMatrixLoc = gl.getUniformLocation(program, "modelViewMatrix");
     lightLoc = gl.getUniformLocation(program, "lightPosition");
     eyeLoc = gl.getUniformLocation(program, "eyePosition");
-    nodesLoc = gl.getUniformLocation(program, "nodes");
+    nodesLoc = gl.getUniformLocation(program, "vNodes");
 }
 
 function setConstant() {

@@ -22,10 +22,10 @@
 
             void main() {
                 mat4 mv = getModelView();
-                vec4 position = vPosition * mv;
+                vec4 position = vPosition;
                 position.w = 1.0;
                 gl_Position = projectionMatrix * modelViewMatrix * position;
-                fNormal = normalize(vNormal * getModelView());
+                fNormal = normalize(vec4(vNormal.xyz, 0.0));
             }
         </script>
         <script id="fragment-shader" type="x-shader/x-fragment">
@@ -34,7 +34,6 @@
             uniform vec3 lightPosition;
             uniform vec3 eyePosition;
 
-            uniform sampler2D height;
             varying vec4 fNormal;
 
             void main() {
