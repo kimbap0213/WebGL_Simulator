@@ -24,6 +24,7 @@ var vCoord, vMaterial;
 
 var nodesLoc;
 
+// var projectionMatrix = ortho(-1.50, 1.50, -1.50, 1.50, -5.00, 5.00);
 var projectionMatrix = ortho(-150, 150, -150, 150, -500, 500);
 
 var lightDiffuse = vec4(1.0, 1.0, 1.0, 1.0);
@@ -38,7 +39,7 @@ var up = vec3(0.0, 1.0, 0.0);
 var eyeRotation = vec2(0.0, 0.0);
 var lightRotation = vec2(0.0, 0.0);
 
-const modelingByte = [];
+let modelingByte = [];
 let modelJson;
 let bufferViewer;
 
@@ -58,6 +59,9 @@ window.onload = function loadImage() {
 }
 
 async function sliceBuffer(buffer) {
+
+    modelingByte = [];
+
     const decoder = new TextDecoder('utf-8');
     const view = new DataView(buffer);
 
@@ -85,9 +89,6 @@ async function sliceBuffer(buffer) {
     await initMaterials();
     initVertices();
     initNodes();
-
-    console.log(points);
-    console.log(normals);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(points), gl.STATIC_DRAW);
@@ -118,6 +119,9 @@ async function sliceBuffer(buffer) {
     gl.bufferData(gl.ARRAY_BUFFER, flatten(materials), gl.STATIC_DRAW);
     gl.vertexAttribPointer(vMaterial, 1, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(vMaterial);
+
+    console.log(nodes);
+    console.log(flattenMat4(nodes));
 
     gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(nodes));
 
@@ -190,39 +194,43 @@ function initVertices() {
     console.log(`tris: ${tris}`);
 }
 
-function initNodes() {
-    var nodeArray = modelJson.nodes;
-    var node = nodeArray[modelJson.scenes[0].nodes[0]];
-    var matrix = quaternion(node.rotation);
-    matrix = mult(matrix, scalem(node.scale));
-    nodes.push(matrix);
-    
-    var children = node.children;
-    for (let i = 0; i < children.length; ++i) {
-        var child = nodeArray[children[i]];
-        if (child.skin != null)
-            continue;
-        setNodes(child, nodeArray, structuredClone(matrix));
+function addNode(matrix, inv, idx, joints) {
+    var jointIdx = joints.indexOf(idx);
+    if (jointIdx !== -1) {
+        nodes[jointIdx] = mult(matrix, inv[jointIdx]);
     }
 }
 
-function setNodes(node, nodeArray, matrix) {
-    if (node.rotation != null)
-        matrix = mult(matrix, quaternion(node.rotation));
-    if (node.translation != null)
-        matrix = mult(matrix, translate(node.translation));
-    if (node.scale != null)
-        matrix = mult(matrix, scalem(node.scale));
+function initNodes() {
+    var skins = modelJson.skins[0];
+    var inv = getBufferToMat4(modelJson.accessors[skins.inverseBindMatrices].bufferView);
+    var joints = skins.joints;
 
-    nodes.push(matrix);
+    console.log(inv);
+    nodes = [];
+    nodes.length = joints.length;
+
+    var nodeArray = modelJson.nodes;
+    var idx = modelJson.scenes[0].nodes[0];
+
+    setNodes(idx, nodeArray, mat4(), inv, joints);
+}
+
+function setNodes(idx, nodeArray, matrix, inv, joints) {
+    var node = nodeArray[idx];
+
+    if (node.translation)
+        matrix = mult(matrix, translate(node.translation));
+    if (node.rotation)
+        matrix = mult(matrix, quaternion(node.rotation));
+    if (node.scale)
+        matrix = mult(matrix, scalem(node.scale[0], node.scale[1], node.scale[2]));
+
+    addNode(matrix, inv, idx, joints);
 
     if (node.children) {
-        var children = node.children;
-        for (let i = 0; i < children.length; ++i) {
-            var child = nodeArray[children[i]];
-            if (child.skin != null)
-                continue;
-            setNodes(child, nodeArray, structuredClone(matrix));
+        for (let i = 0; i < node.children.length; ++i) {
+            setNodes(node.children[i], nodeArray, structuredClone(matrix), inv, joints);
         }
     }
 }
@@ -296,17 +304,18 @@ function getBufferToScalar(idx) {
 function flattenMat4(arr) {
     var tmp = new Float32Array(arr.length * 16);
 
-    for (let i = 0; i < arr.length; i += 16)
+    for (let i = 0; i < arr.length; ++i)
         for (let j = 0; j < 4; ++j)
             for (let k = 0; k < 4; ++k)
-                tmp[i + j + k * 4] = arr[i][j][k];
+                tmp[i * 16 + j + k * 4] = arr[i][j][k];
 
     return tmp;
 }
 
 function getBufferToMat4(idx) {
-    var start = modelJson.bufferView[idx].byteOffset;
-    var length = modelJson.bufferView[idx].byteLength;
+    console.log(idx);
+    var start = modelJson.bufferViews[idx].byteOffset;
+    var length = modelJson.bufferViews[idx].byteLength;
     var buf = new Float32Array(modelingByte[1].slice(start, start + length));
     var arr = [];
     for (let i = 0; i < buf.length; i += 16) {
@@ -320,6 +329,17 @@ function toMat4(arr, idx) {
                 arr[idx + 1], arr[idx + 5], arr[idx + 9], arr[idx + 13],
                 arr[idx + 2], arr[idx + 6], arr[idx + 10], arr[idx + 14],
                 arr[idx + 3], arr[idx + 7], arr[idx + 11], arr[idx + 15]);
+}
+
+function quaternion(q) {
+    var x = q[0];
+    var y = q[1];
+    var z = q[2];
+    var w = q[3];
+    return mat4(1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0,
+                2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
+                2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0,
+                0, 0, 0, 1);
 }
 
 function init() {
@@ -354,7 +374,7 @@ function render() {
         gl.drawArrays(gl.TRIANGLES, i, 3);
     }
 
-    requestAnimationFrame(render);
+    // requestAnimationFrame(render);
 }
 
 function updateEyePosition() {

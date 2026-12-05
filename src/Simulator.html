@@ -20,7 +20,7 @@
             varying float fMaterial;
 
             mat4 getModelView() {
-                ivec4 idx = ivec4(vJoint);
+                ivec4 idx = ivec4(vJoint + vec4(0.5));
                 return vNodes[idx[0]] * vWeight.x + vNodes[idx[1]] * vWeight.y + vNodes[idx[2]] * vWeight.z + vNodes[idx[3]] * vWeight.w;
             }
 

@@ -157,17 +157,6 @@ function mat4()
     return m;
 }
 
-function quaternion(q) {
-    var x = q[0];
-    var y = q[1];
-    var z = q[2];
-    var w = q[3];
-    return mat4 (1 - (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0,
-                 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
-                 2 * (x * z - w * y), 2 * (y * z + w * z), 1 - 2 * (x * x + y * y), 0,
-                 0, 0, 0, 1);
-}
-
 //----------------------------------------------------------------------------
 //
 //  Generic Mathematical Operations for Vectors and Matrices
