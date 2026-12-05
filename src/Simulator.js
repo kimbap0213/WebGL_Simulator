@@ -86,15 +86,18 @@ async function sliceBuffer(buffer) {
     initVertices();
     initNodes();
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, normalBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, flatten(normals), gl.STATIC_DRAW);
-    gl.vertexAttribPointer(vNormal, 4, gl.FLOAT, false, 0, 0);
-    gl.enableVertexAttribArray(vNormal);
+    console.log(points);
+    console.log(normals);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(points), gl.STATIC_DRAW);
     gl.vertexAttribPointer(vPosition, 3, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(vPosition);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, normalBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, flatten(normals), gl.STATIC_DRAW);
+    gl.vertexAttribPointer(vNormal, 3, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(vNormal);
     
     gl.bindBuffer(gl.ARRAY_BUFFER, jointBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(joints), gl.STATIC_DRAW);
@@ -116,18 +119,7 @@ async function sliceBuffer(buffer) {
     gl.vertexAttribPointer(vMaterial, 1, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(vMaterial);
 
-    console.log(nodes);
-    console.log(transpose(nodes));
-    console.log(flatten(nodes));
-    gl.uniformMatrix4fv(nodesLoc, false, flatten(nodes));
-
-    console.log(normals);
-    console.log(points);
-    console.log(joints);
-    console.log(weights);
-    console.log(nodes);
-    console.log(coords);
-    console.log(materials);
+    gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(nodes));
 
     render();
 }
@@ -155,9 +147,7 @@ async function initMaterials() {
         gl.activeTexture(gl_textures[i]);
         gl.bindTexture(gl.TEXTURE_2D, textures[i]);
     }
-
-    console.log(idx);
-    console.log(flatten(idx));
+    
     gl.uniform1iv(gl.getUniformLocation(program, 'textures'), flatten(idx));
 }
 
@@ -168,7 +158,7 @@ function setVertex(p, n, j, w, c, m, i, idx) {
         var target = i[idx + k];
 
         points.push(p[target]);
-        normals.push(n[target][0], n[target][1], n[target][2], 0);
+        normals.push(n[target]);
         coords.push(c[target]);
         materials.push(m);
         joints.push(j[target]);
@@ -192,14 +182,12 @@ function initVertices() {
         var indices = getBufferToScalar(modelJson.accessors[prim.indices].bufferView);
         var material = prim.material;
 
-        console.log(material);
-
         for (let j = 0; j < indices.length; j += 3) {
             setVertex(points, normals, joints, weights, coords, material, indices, j);
         }
     }
 
-    console.log(tris);
+    console.log(`tris: ${tris}`);
 }
 
 function initNodes() {
@@ -247,9 +235,6 @@ function getBufferToFloat(idx) {
 
 async function getImage(idx) {
     var image = modelJson.images[idx];
-    console.log(image);
-    console.log(image.mimeType);
-    console.log(modelJson.bufferViews[image.bufferView]);
     var mimeType = image.mimeType;
     var start = modelJson.bufferViews[image.bufferView].byteOffset;
     var length = modelJson.bufferViews[image.bufferView].byteLength;
@@ -306,6 +291,17 @@ function getBufferToScalar(idx) {
     var start = modelJson.bufferViews[idx].byteOffset;
     var length = modelJson.bufferViews[idx].byteLength;
     return new Uint16Array(modelingByte[1].slice(start, start + length));
+}
+
+function flattenMat4(arr) {
+    var tmp = new Float32Array(arr.length * 16);
+
+    for (let i = 0; i < arr.length; i += 16)
+        for (let j = 0; j < 4; ++j)
+            for (let k = 0; k < 4; ++k)
+                tmp[i + j + k * 4] = arr[i][j][k];
+
+    return tmp;
 }
 
 function getBufferToMat4(idx) {
@@ -408,15 +404,15 @@ function addEvent() {
 }
 
 function setAttributeLocation() {
-    normalBuffer = gl.createBuffer();
     vertexBuffer = gl.createBuffer();
+    normalBuffer = gl.createBuffer();
     jointBuffer = gl.createBuffer();
     weightBuffer = gl.createBuffer();
     coordBuffer = gl.createBuffer();
     materialBuffer = gl.createBuffer();
 
-    vNormal = gl.getAttribLocation(program, "vNormal");
     vPosition = gl.getAttribLocation(program, "vPosition");
+    vNormal = gl.getAttribLocation(program, "vNormal");
     vJoint = gl.getAttribLocation(program, "vJoint");
     vWeight = gl.getAttribLocation(program, "vWeight");
     vCoord = gl.getAttribLocation(program, "vCoord");

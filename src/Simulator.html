@@ -26,10 +26,10 @@
 
             void main() {
                 mat4 mv = getModelView();
-                vec4 position = vPosition;
+                vec4 position = mv * vPosition;
                 position.w = 1.0;
                 gl_Position = projectionMatrix * modelViewMatrix * position;
-                fNormal = normalize(vec4(vNormal.xyz, 0.0));
+                fNormal = normalize(vec4((mv * vNormal).xyz, 0.0));
                 fCoord = vCoord;
                 fMaterial = vMaterial;
             }
