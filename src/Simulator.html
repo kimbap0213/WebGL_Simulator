@@ -92,6 +92,31 @@
                 gl_FragColor = fColor;
             }
         </script>
+        <script id="water-vertex-shader" type="x-shader/x-vertex">
+            attribute vec4 vPosition;
+
+            uniform mat4 modelViewMatrix;
+            uniform mat4 projectionMatrix;
+            uniform float planeSize;
+
+            varying vec2 fCoord;
+
+            void main() {
+                vec4 position = vPosition;
+                position.w = 1.0;
+                gl_Position = projectionMatrix * modelViewMatrix * position;
+                fCoord = vPosition.xz / planeSize;
+            }
+        </script>
+        <script id="water-fragment-shader" type="x-shader/x-fragment">
+            precision mediump float;
+            varying vec2 fCoord;
+
+            void main() {
+                vec2 coord = gl_FragCoord.xy;
+                gl_FragColor = vec4(fCoord, 1.0, 1.0);
+            }
+        </script>
         <script type="text/javascript" src="../Common/webgl-utils.js"></script>
         <script type="text/javascript" src="../Common/initShaders.js"></script>
         <script type="text/javascript" src="../Common/MV.js"></script>

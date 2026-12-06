@@ -18,6 +18,9 @@ var jointsIndices = [];
 var normalBuffer, vertexBuffer;
 var vPosition, vNormal;
 
+var waterPosition;
+var waterPositionBuffer;
+
 var jointBuffer, weightBuffer;
 var vJoint, vWeight;
 
@@ -28,6 +31,7 @@ var nodesLoc;
 
 // var projectionMatrix = ortho(-1.50, 1.50, -1.50, 1.50, -5.00, 5.00);
 var projectionMatrix = ortho(-150, 150, -150, 150, -500, 500);
+// var projectionMatrix = ortho(-150, 150, -150, 150, -5000, 5000);
 // var projectionMatrix = ortho(-1500, 1500, -1500, 1500, -5000, 5000);
 
 var lightDiffuse = vec4(1.0, 1.0, 1.0, 1.0);
@@ -36,7 +40,8 @@ var lightSpecular = vec4(1.0, 1.0, 1.0, 1.0);
 var light, lightLoc;
 var eye, eyeLoc;
 var modelViewMatrixLoc, modelViewMatrix;
-var at = vec3(0.0, 0.0, 0.0);
+var waterModelViewMatrixLoc;
+var at = vec3(0.0, 100.0, 0.0);
 var up = vec3(0.0, 1.0, 0.0);
 
 var eyeRotation = vec2(0.0, 0.0);
@@ -50,7 +55,11 @@ var inverseBindMatrices = [];
 var nodeArray = [];
 var rootArray = [];
 
-window.onload = function loadImage() {
+var waterPlaneSize = 1000.0;
+var waterPlanePoints = [vec3(waterPlaneSize, 0, waterPlaneSize), vec3(-waterPlaneSize, 0, waterPlaneSize), vec3(-waterPlaneSize, 0, -waterPlaneSize),
+                        vec3(-waterPlaneSize, 0, -waterPlaneSize), vec3(waterPlaneSize, 0, -waterPlaneSize), vec3(waterPlaneSize, 0, waterPlaneSize)];
+
+window.onload = function waitFile() {
     document.getElementById('modeling').addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -99,6 +108,20 @@ async function setModeling(buffer) {
 }
 
 function initBuffer() {
+    vertexBuffer = gl.createBuffer();
+    normalBuffer = gl.createBuffer();
+    jointBuffer = gl.createBuffer();
+    weightBuffer = gl.createBuffer();
+    coordBuffer = gl.createBuffer();
+    materialBuffer = gl.createBuffer();
+
+    vPosition = gl.getAttribLocation(program, "vPosition");
+    vNormal = gl.getAttribLocation(program, "vNormal");
+    vJoint = gl.getAttribLocation(program, "vJoint");
+    vWeight = gl.getAttribLocation(program, "vWeight");
+    vCoord = gl.getAttribLocation(program, "vCoord");
+    vMaterial = gl.getAttribLocation(program, "vMaterial");
+
     gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(points), gl.STATIC_DRAW);
     gl.vertexAttribPointer(vPosition, 3, gl.FLOAT, false, 0, 0);
@@ -276,15 +299,18 @@ function initNodes(anim, time) {
 
     var idx = modelJson.scenes[0].nodes[0];
 
-    setNodes(idx, nodeArray, mat4(), anim, time);
+    setNodes(idx, nodeArray, mat4(), anim, time, 0);
 }
 
-function setNodes(idx, nodeArray, matrix, anim, time) {
+function setNodes(idx, nodeArray, matrix, anim, time, root) {
     var node = nodeArray[idx];
 
     if (anim && anim[idx]) {
-        if (anim[idx][0][1][time] && idx != 77)
-            matrix = mult(matrix, translate(anim[idx][0][1][time]));
+        if (anim[idx][0][1][time])
+            if (root == null || idx != rootArray[root])
+                matrix = mult(matrix, translate(anim[idx][0][1][time]));
+            else
+                matrix = mult(matrix, translate(vec3(0.0, 0.0, anim[idx][0][1][time][2])));
         if (anim[idx][1][1][time])
             matrix = mult(matrix, quaternion(anim[idx][1][1][time]));
         if (anim[idx][2][1][time])
@@ -303,7 +329,7 @@ function setNodes(idx, nodeArray, matrix, anim, time) {
 
     if (node.children) {
         for (let i = 0; i < node.children.length; ++i) {
-            setNodes(node.children[i], nodeArray, matrix, anim, time);
+            setNodes(node.children[i], nodeArray, matrix, anim, time, root);
         }
     }
 }
@@ -423,9 +449,19 @@ function init() {
     gl.enable(gl.DEPTH_TEST);
 
     program = initShaders(gl, "vertex-shader", "fragment-shader");
+    waterProgram = initShaders(gl, "water-vertex-shader", "water-fragment-shader");
+    
+    gl.useProgram(waterProgram);
+    waterPositionBuffer = gl.createBuffer();
+    waterPosition = gl.getAttribLocation(waterProgram, "vPosition");
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, waterPositionBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, flatten(waterPlanePoints), gl.STATIC_DRAW);
+    gl.vertexAttribPointer(waterPosition, 3, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(waterPosition);
+
     gl.useProgram(program);
 
-    setAttributeLocation();
     setUniformLocation();
     setConstant();
 
@@ -443,7 +479,17 @@ function render() {
 
     updateEyePosition();
     updateLightPosition();
-    
+
+    gl.useProgram(waterProgram);
+    gl.bindBuffer(gl.ARRAY_BUFFER, waterPositionBuffer);
+    gl.vertexAttribPointer(waterPosition, 3, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(waterPosition);
+    gl.drawArrays(gl.TRIANGLES, 0, waterPlanePoints.length);
+
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+    gl.vertexAttribPointer(vPosition, 3, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(vPosition);
     gl.drawArrays(gl.TRIANGLES, 0, points.length);
 
     requestAnimationFrame(render);
@@ -455,12 +501,15 @@ function updateEyePosition() {
     var verticalCos = Math.cos(eyeRotation[1]);
     var verticalSin = Math.sin(eyeRotation[1]);
 
-    eye = vec3(verticalCos * horizontalCos, verticalSin, verticalCos * horizontalSin);
-    // eye = vec3(at[0] + verticalCos * horizontalCos, verticalSin, at[2] + verticalCos * horizontalSin);
+    // eye = vec3(verticalCos * horizontalCos, verticalSin, verticalCos * horizontalSin);
+    eye = vec3(at[0] + verticalCos * horizontalCos, at[1] + verticalSin, at[2] + verticalCos * horizontalSin);
     up = vec3(-verticalSin * horizontalCos, verticalCos, -verticalSin * horizontalSin);
 
     modelViewMatrix = lookAt(eye, at, up);
 
+    gl.useProgram(waterProgram);
+    gl.uniformMatrix4fv(waterModelViewMatrixLoc, false, flatten(modelViewMatrix));
+    gl.useProgram(program);
     gl.uniform3fv(eyeLoc, flatten(eye));
     gl.uniformMatrix4fv(modelViewMatrixLoc, false, flatten(modelViewMatrix));
 }
@@ -496,23 +545,10 @@ function addEvent() {
     });
 }
 
-function setAttributeLocation() {
-    vertexBuffer = gl.createBuffer();
-    normalBuffer = gl.createBuffer();
-    jointBuffer = gl.createBuffer();
-    weightBuffer = gl.createBuffer();
-    coordBuffer = gl.createBuffer();
-    materialBuffer = gl.createBuffer();
-
-    vPosition = gl.getAttribLocation(program, "vPosition");
-    vNormal = gl.getAttribLocation(program, "vNormal");
-    vJoint = gl.getAttribLocation(program, "vJoint");
-    vWeight = gl.getAttribLocation(program, "vWeight");
-    vCoord = gl.getAttribLocation(program, "vCoord");
-    vMaterial = gl.getAttribLocation(program, "vMaterial");
-}
-
 function setUniformLocation() {
+    gl.useProgram(waterProgram);
+    waterModelViewMatrixLoc = gl.getUniformLocation(waterProgram, "modelViewMatrix");
+    gl.useProgram(program);
     modelViewMatrixLoc = gl.getUniformLocation(program, "modelViewMatrix");
     lightLoc = gl.getUniformLocation(program, "lightPosition");
     eyeLoc = gl.getUniformLocation(program, "eyePosition");
@@ -520,5 +556,9 @@ function setUniformLocation() {
 }
 
 function setConstant() {
+    gl.useProgram(waterProgram);
+    gl.uniformMatrix4fv(gl.getUniformLocation(waterProgram, "projectionMatrix"), false, flatten(projectionMatrix));
+    gl.uniform1f(gl.getUniformLocation(waterProgram, "planeSize"), waterPlaneSize);
+    gl.useProgram(program);
     gl.uniformMatrix4fv(gl.getUniformLocation(program, "projectionMatrix"), false, flatten(projectionMatrix));
 }
