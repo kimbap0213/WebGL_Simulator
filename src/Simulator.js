@@ -2,7 +2,7 @@
 
 var canvas;
 var gl;
-var program;
+var program, waterProgram;
 
 var points = [];
 var normals = [];
@@ -46,8 +46,11 @@ let modelingByte = [];
 let modelJson;
 let bufferViewer;
 
-window.onload = function loadImage() {
+var inverseBindMatrices = [];
+var nodeArray = [];
+var rootArray = [];
 
+window.onload = function loadImage() {
     document.getElementById('modeling').addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -55,13 +58,13 @@ window.onload = function loadImage() {
         const reader = new FileReader();
         reader.onload = (event) => {
             init();
-            sliceBuffer(event.target.result);
+            setModeling(event.target.result);
         }
         reader.readAsArrayBuffer(file);
     })
 }
 
-async function sliceBuffer(buffer) {
+async function setModeling(buffer) {
 
     modelingByte = [];
 
@@ -70,9 +73,6 @@ async function sliceBuffer(buffer) {
 
     const magic = view.getUint32(0, true);
     console.log("magic: " + magic);
-
-    const version = view.getUint32(4, true);
-    const totalLength = view.getUint32(8, true);
 
     const jsonLength = view.getUint32(12, true);
     const jsonBytes = new Uint8Array(buffer, 20, jsonLength);
@@ -92,7 +92,13 @@ async function sliceBuffer(buffer) {
     await initMaterials();
     initVertices();
     initNodes();
+    initAnimation();
+    initBuffer();
 
+    render();
+}
+
+function initBuffer() {
     gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(points), gl.STATIC_DRAW);
     gl.vertexAttribPointer(vPosition, 3, gl.FLOAT, false, 0, 0);
@@ -122,15 +128,6 @@ async function sliceBuffer(buffer) {
     gl.bufferData(gl.ARRAY_BUFFER, flatten(materials), gl.STATIC_DRAW);
     gl.vertexAttribPointer(vMaterial, 1, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(vMaterial);
-
-    initAnimation();
-
-    invokeAnimation(0, 0);
-
-    // gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(nodes));
-    // gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(invokeAnimation(0, 0)));
-
-    render();
 }
 
 function initAnimation() {
@@ -168,6 +165,7 @@ function initAnimation() {
             }
         }
 
+        rootArray.push(getRoot(tmp, modelJson.scenes[0].nodes[0]));
         animations.push(tmp);
     }
 }
@@ -243,32 +241,49 @@ function initVertices() {
     console.log(`tris: ${tris}`);
 }
 
-function addNode(matrix, inv, idx) {
+
+function getRoot(anim, idx) {
+    if (anim[idx])
+        return idx;
+
+    if (!nodeArray[idx].children)
+        return -1;
+
+    for (let i = 0; i < nodeArray[idx].children.length; ++i) {
+        var child = nodeArray[idx].children[i];
+        var tmp = getRoot(anim, child);
+        if (tmp >= 0)
+            return tmp;
+    }
+
+    return -1;
+}
+
+function addNode(matrix, idx) {
     var jointIdx = jointsIndices.indexOf(idx);
     if (jointIdx !== -1) {
-        nodes[jointIdx] = mult(matrix, inv[jointIdx]);
+        nodes[jointIdx] = mult(matrix, inverseBindMatrices[jointIdx]);
     }
 }
 
 function initNodes(anim, time) {
-    var skins = modelJson.skins[0];
-    var inv = getBufferFromAcc(skins.inverseBindMatrices);
-    jointsIndices = skins.joints;
+    inverseBindMatrices = getBufferFromAcc(modelJson.skins[0].inverseBindMatrices);
+    jointsIndices = modelJson.skins[0].joints;
+    nodeArray = modelJson.nodes;
 
     nodes = [];
     nodes.length = jointsIndices.length;
 
-    var nodeArray = modelJson.nodes;
     var idx = modelJson.scenes[0].nodes[0];
 
-    setNodes(idx, nodeArray, mat4(), inv, anim, time);
+    setNodes(idx, nodeArray, mat4(), anim, time);
 }
 
-function setNodes(idx, nodeArray, matrix, inv, anim, time) {
+function setNodes(idx, nodeArray, matrix, anim, time) {
     var node = nodeArray[idx];
 
     if (anim && anim[idx]) {
-        if (anim[idx][0][1][time])
+        if (anim[idx][0][1][time] && idx != 77)
             matrix = mult(matrix, translate(anim[idx][0][1][time]));
         if (anim[idx][1][1][time])
             matrix = mult(matrix, quaternion(anim[idx][1][1][time]));
@@ -284,11 +299,11 @@ function setNodes(idx, nodeArray, matrix, inv, anim, time) {
             matrix = mult(matrix, scalev(node.scale));
     }
 
-    addNode(matrix, inv, idx);
+    addNode(matrix, idx);
 
     if (node.children) {
         for (let i = 0; i < node.children.length; ++i) {
-            setNodes(node.children[i], nodeArray, matrix, inv, anim, time);
+            setNodes(node.children[i], nodeArray, matrix, anim, time);
         }
     }
 }
@@ -403,7 +418,7 @@ function init() {
     if (!gl) { alert("WebGL isn't available"); }
 
     gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clearColor(0.0, 0.0, 0.0, 1.0);
+    gl.clearColor(0.8, 0.9, 1.0, 1.0);
 
     gl.enable(gl.DEPTH_TEST);
 
@@ -441,6 +456,7 @@ function updateEyePosition() {
     var verticalSin = Math.sin(eyeRotation[1]);
 
     eye = vec3(verticalCos * horizontalCos, verticalSin, verticalCos * horizontalSin);
+    // eye = vec3(at[0] + verticalCos * horizontalCos, verticalSin, at[2] + verticalCos * horizontalSin);
     up = vec3(-verticalSin * horizontalCos, verticalCos, -verticalSin * horizontalSin);
 
     modelViewMatrix = lookAt(eye, at, up);
