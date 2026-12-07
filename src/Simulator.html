@@ -95,26 +95,126 @@
         <script id="water-vertex-shader" type="x-shader/x-vertex">
             attribute vec4 vPosition;
 
+            uniform vec2 offset;
             uniform mat4 modelViewMatrix;
             uniform mat4 projectionMatrix;
-            uniform float planeSize;
+            uniform vec3 trails[100];
+            uniform float nowTime;
 
             varying vec2 fCoord;
+            varying vec4 fPosition;
+            varying vec4 fNormal;
+
+            int get_wave(vec4 pos, vec3 trail, float nowTime, float n, float i, out vec4 position, out vec3 normalT, out vec3 normalB) {
+                vec2 x = pos.xz;
+                float dist = length(x - trail.xy);
+                float t = nowTime - trail.z;
+
+                if (t < 0.0 || dist < 0.001 || t > 75.0)
+                    return 1;
+
+                vec2 dir = normalize(x - trail.xy);
+
+                float k = 0.1;
+                float w = sqrt(k * 9.8);
+
+                float v = (w / k) * 15.0;
+                float front = v * t;
+
+                if (dist > front)
+                    return 1;
+                    
+                float baseA = 20.0;
+                float ts = exp(-3.0 * (t / 5.0));
+                float ds = exp(-3.0 * (dist / 100.0));
+                float fade = smoothstep(front, max(front - 10.0, 0.0), dist);
+                float A = baseA * ts * ds * fade;
+                float Q = 0.5 / (k * baseA * max(n, 1.0));
+
+                float phase = dist * k - w * t;
+
+                float sP = sin(phase);
+                float cP = cos(phase);
+                
+                vec2 xz = x - dir * Q * A * cP;
+                float y = A * sP;
+
+                position = vec4(xz.x - x.x, y, xz.y - x.y, 0.0);
+                normalT = vec3(Q * A * k * dir.x * dir.x * sP, k * A * dir.x * cP, Q * A * k * dir.x * dir.y * sP);
+                normalB = vec3(Q * A * k * dir.x * dir.y * sP, k * A * dir.y * cP, Q * A * k * dir.y * dir.y * sP);
+                return 0;
+            }
+
+            void handle_wave(out vec4 position, out vec3 normal) {
+                position = vec4(0.0);
+                vec3 t = vec3(1.0, 0.0, 0.0);
+                vec3 b = vec3(0.0, 0.0, 1.0);
+
+                vec2 uv = vPosition.xz;
+                int n = 0;
+                for (int i = 0; i < 100; ++i) {
+                    if (trails[i].z < 0.1)
+                        break;
+                    n++;
+                }
+                
+                for (int i = 0; i < 100; ++i) {
+                    if (trails[i].z < 0.1)
+                        break;
+                    
+                    vec4 pos;
+                    vec3 norT;
+                    vec3 norB;
+
+                    if (get_wave(vPosition, trails[i], nowTime, float(n), float(i + 1), pos, norT, norB) != 0)
+                        continue;
+
+                    position += pos;
+                    t += norT;
+                    b += norB;
+                }
+                position += vPosition;
+                position.w = 1.0;
+                normal = normalize(cross(b, t));
+            }
 
             void main() {
-                vec4 position = vPosition;
+                vec4 position;
+                vec3 normal;
+                handle_wave(position, normal);
+                position.xz += offset;
                 position.w = 1.0;
                 gl_Position = projectionMatrix * modelViewMatrix * position;
-                fCoord = vPosition.xz / planeSize;
+                fPosition = position;
+                fCoord = vPosition.xz;
+                fNormal = vec4(normal, 0.0);
             }
         </script>
         <script id="water-fragment-shader" type="x-shader/x-fragment">
             precision mediump float;
+
+            uniform vec3 lightPosition;
+            uniform vec3 eyePosition;
+
+            uniform float planeSize;
+
             varying vec2 fCoord;
+            varying vec4 fPosition;
+            varying vec4 fNormal;
 
             void main() {
-                vec2 coord = gl_FragCoord.xy;
-                gl_FragColor = vec4(fCoord, 1.0, 1.0);
+                vec3 L = normalize(lightPosition);
+                vec3 E = normalize(eyePosition - fPosition.xyz);
+                vec3 H = normalize(L + E);
+                vec3 N = fNormal.xyz;
+
+                vec3 ambient = vec3(0.15, 0.25, 0.35);
+                vec3 diffuse = max(dot(N, L), 0.0) * vec3(0.2, 0.55, 0.85);
+                float shininess = 64.0;
+                vec3 specular = pow(max(dot(N, H), 0.0), shininess) * vec3(1.0, 1.0, 1.0) * 0.8;
+                vec4 fColor = vec4(ambient + diffuse + specular, 1.0);
+
+                gl_FragColor = fColor;
             }
         </script>
         <script type="text/javascript" src="../Common/webgl-utils.js"></script>
