@@ -30,7 +30,8 @@ var vCoord, vMaterial;
 
 var nodesLoc;
 
-var projectionMatrix = ortho(-150, 150, -150, 150, -1000, 1000);
+// var projectionMatrix = ortho(-150, 150, -150, 150, -500, 500);
+var projectionMatrix = ortho(-240, 240, -135, 135, -1000, 1000);
 
 var lightDiffuse = vec4(1.0, 1.0, 1.0, 1.0);
 var lightSpecular = vec4(1.0, 1.0, 1.0, 1.0);
@@ -42,8 +43,8 @@ var waterModelViewMatrixLoc, nowTimeLoc, trailsLoc, offsetLoc;
 var at = vec3(0.0, 100.0, 0.0);
 var up = vec3(0.0, 1.0, 0.0);
 
-var eyeRotation = vec2(0.0, 0.0);
-var lightRotation = vec2(0.0, 0.0);
+var eyeRotation = vec2(Math.PI / 2.0, 0.45);
+var lightRotation = vec2(1.60, 0.60);
 
 let modelingByte = [];
 let modelJson;
@@ -52,7 +53,7 @@ let bufferViewer;
 var inverseBindMatrices = [];
 var nodeArray = [];
 
-var waterPlaneSize = 1000.0;
+var waterPlaneSize = 500.0;
 var waterPlanePoints = [];
 
 function addPlaneVertex(coord, size) {
@@ -71,18 +72,17 @@ function initWaterPlane(divide) {
             addPlaneVertex(vec2(waterPlaneSize - factor * i, waterPlaneSize - factor * j), factor);
         }
     }
-
-    console.log(waterPlanePoints);
 }
 
 window.onload = function waitFile() {
+    init();
     document.getElementById('modeling').addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
 
         const reader = new FileReader();
         reader.onload = (event) => {
-            init();
+            initWebGL();
             setModeling(event.target.result);
         }
         reader.readAsArrayBuffer(file);
@@ -116,7 +116,7 @@ async function setModeling(buffer) {
 
     await initMaterials();
     initVertices();
-    initNodes();
+    initNodes(0, 0);
     initAnimation();
     initBuffer();
 
@@ -212,11 +212,6 @@ function initAnimation() {
     }
 }
 
-function invokeAnimation(idx, time) {
-    var anim = animations[idx];
-    initNodes(anim, time);
-}
-
 async function initMaterials() {
     var mat = modelJson.materials;
     var gl_textures = [gl.TEXTURE0, gl.TEXTURE1, gl.TEXTURE2, gl.TEXTURE3, gl.TEXTURE4, gl.TEXTURE5]
@@ -283,51 +278,72 @@ function initVertices() {
     console.log(`tris: ${tris}`);
 }
 
+var originNodes = [];
+
 function addNode(matrix, idx) {
     var jointIdx = jointsIndices.indexOf(idx);
     if (jointIdx !== -1) {
+        originNodes[jointIdx] = matrix;
         nodes[jointIdx] = mult(matrix, inverseBindMatrices[jointIdx]);
     }
 }
 
-function initNodes(anim, time) {
-    inverseBindMatrices = getBufferFromAcc(modelJson.skins[0].inverseBindMatrices);
-    jointsIndices = modelJson.skins[0].joints;
-    nodeArray = modelJson.nodes;
+function initNodes(t0, t1) {
+    if (inverseBindMatrices.length === 0) {
+        inverseBindMatrices = getBufferFromAcc(modelJson.skins[0].inverseBindMatrices);
+        jointsIndices = modelJson.skins[0].joints;
+        nodeArray = modelJson.nodes;
+    }
 
     nodes = [];
     nodes.length = jointsIndices.length;
 
     var idx = modelJson.scenes[0].nodes[0];
 
-    setNodes(idx, nodeArray, mat4(), anim, time);
+    setNodes(idx, nodeArray, mat4(), t0, t1, animBlend);
 }
 
-function setNodes(idx, nodeArray, matrix, anim, time) {
+function getAnimValue(anim, idx, trs, time, basic) {
+    var track = anim?.[idx]?.[trs]?.[1];
+    return track ? track[time % track.length] : basic;
+}
+
+function setNodes(idx, nodeArray, matrix, t0, t1, blend) {
     var node = nodeArray[idx];
 
-    if (anim && anim[idx]) {
-        if (anim[idx][0][1][time])
-            matrix = mult(matrix, translate(anim[idx][0][1][time]));
-        if (anim[idx][1][1][time])
-            matrix = mult(matrix, quaternion(anim[idx][1][1][time]));
-        if (anim[idx][2][1][time])
-            matrix = mult(matrix, scalev(anim[idx][2][1][time]));
-    }
-    else {
-        if (node.translation)
-            matrix = mult(matrix, translate(node.translation));
-        if (node.rotation)
-            matrix = mult(matrix, quaternion(node.rotation));
-        if (node.scale)
-            matrix = mult(matrix, scalev(node.scale));
-    }
+    var tr0 = getAnimValue(animations[0], idx, 0, t0, node.translation || vec3(0, 0, 0));
+    var tr1 = getAnimValue(animations[1], idx, 0, t1, tr0);
+    var rot0 = getAnimValue(animations[0], idx, 1, t0, node.rotation || vec4(0, 0, 0, 1));
+    var rot1 = getAnimValue(animations[1], idx, 1, t1, rot0);
+    var sc0 = getAnimValue(animations[0], idx, 2, t0, node.scale || vec3(1, 1, 1));
+    var sc1 = getAnimValue(animations[1], idx, 2, t1, sc0);
+
+    matrix = mult(matrix, translate(mix(vec3(tr0), vec3(tr1), blend)));
+    matrix = mult(matrix, quaternion(slerp(rot0, rot1, blend)));
+    matrix = mult(matrix, scalev(mix(vec3(sc0), vec3(sc1), blend)));
+
+    // if (anim && anim[idx]) {
+    //     if (anim[idx][0][1][time])
+    //         matrix = mult(matrix, translate(anim[idx][0][1][time]));
+    //     if (anim[idx][1][1][time])
+    //         matrix = mult(matrix, quaternion(anim[idx][1][1][time]));
+    //     if (anim[idx][2][1][time])
+    //         matrix = mult(matrix, scalev(anim[idx][2][1][time]));
+    // }
+    // else {
+    //     if (node.translation)
+    //         matrix = mult(matrix, translate(node.translation));
+    //     if (node.rotation)
+    //         matrix = mult(matrix, quaternion(node.rotation));
+    //     if (node.scale)
+    //         matrix = mult(matrix, scalev(node.scale));
+    // }
 
     addNode(matrix, idx);
 
     if (node.children) {
         for (let i = 0; i < node.children.length; ++i) {
-            setNodes(node.children[i], nodeArray, matrix, anim, time);
+            setNodes(node.children[i], nodeArray, matrix, t0, t1, blend);
         }
     }
 }
@@ -401,6 +417,12 @@ async function getImage(idx) {
     return await createImageBitmap(blob);
 }
 
+function slerp(q1, q2, t) {
+    if (dot(q1, q2) < 0.0)
+        q2 = negate(q2);
+    return normalize(mix(vec4(q1), vec4(q2), t));
+}
+
 function flattenMat4(arr) {
     var tmp = new Float32Array(arr.length * 16);
 
@@ -436,6 +458,10 @@ function scalev(v) {
 
 function init() {
     canvas = document.getElementById("gl-canvas");
+    addEvent();
+}
+
+function initWebGL() {
 
     gl = WebGLUtils.setupWebGL(canvas);
 
@@ -453,7 +479,7 @@ function init() {
     waterPositionBuffer = gl.createBuffer();
     waterPosition = gl.getAttribLocation(waterProgram, "vPosition");
 
-    initWaterPlane(200);
+    initWaterPlane(350);
     gl.bindBuffer(gl.ARRAY_BUFFER, waterPositionBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, flatten(waterPlanePoints), gl.STATIC_DRAW);
     gl.vertexAttribPointer(waterPosition, 3, gl.FLOAT, false, 0, 0);
@@ -463,59 +489,108 @@ function init() {
 
     setUniformLocation();
     setConstant();
-
-    addEvent();
 }
 
-var t = 0;
 var nowTime = 0.0;
-var tmp = [vec3(0.0, 0.0, 0.2), vec3(10, 10, 1.0)];
-var speed = 75.0;
+var trails = [];
+var speed = 110.0;
+var isMoving = false;
+var modelRotate = 0.0;
+var modelTargetRotate = 0.0;
+var animBlend = 0.0;
+var waterOffset = vec2(0.0, 0.0);
+var modelMatrixLoc;
 
 function getCoord(idx) {
-    
     var jointIdx = jointsIndices.indexOf(idx);
-    if (jointIdx !== -1) {
-        return vec2(nodes[jointIdx][0][3], nodes[jointIdx][2][3])
+    if (jointIdx == -1)
+        return vec2(0, 0);
+    
+    var localPos = vec2(originNodes[jointIdx][0][3], originNodes[jointIdx][2][3]);
+    var c = Math.cos(modelRotate);
+    var s = Math.sin(modelRotate);
+    return vec2(localPos[0] * c + localPos[1] * s, -localPos[0] * s + localPos[1] * c);
+}
+
+function clamp(a, min, max) {
+    return Math.min(Math.max(a, min), max);
+}
+
+function updateAnimation() {
+    var blendSpeed = 0.1;
+    var delta = 1.0 / 60.0;
+
+    animBlend = clamp(isMoving ? animBlend - blendSpeed : animBlend + blendSpeed, 0.0, 1.0);
+    if (isMoving) {
+        var rotateDiff = Math.atan2(Math.sin(modelTargetRotate - modelRotate), Math.cos(modelTargetRotate - modelRotate));
+        modelRotate += rotateDiff * blendSpeed;
+        waterOffset[0] -= Math.sin(modelRotate) * speed * delta;
+        waterOffset[1] -= Math.cos(modelRotate) * speed * delta;
     }
 }
+
+var t0 = 0;
+var t1 = 0;
 
 function render() {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    invokeAnimation(0, t)
-    gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(nodes));
 
-    t = (t + 1) % animationsLengths[0];
+    t0 = (t0 + 1) % animationsLengths[0];
+    t1 = (t1 + 1) % animationsLengths[1];
     nowTime += 1.0 / 60.0;
 
+    updateAnimation();
     updateEyePosition();
     updateLightPosition();
+    initNodes(t0, t1);
 
-    var offset = vec2(0.0, -nowTime * speed);
-    gl.useProgram(waterProgram);
-    gl.uniform1f(nowTimeLoc, nowTime);
-    gl.uniform2fv(offsetLoc, flatten(offset));
-    tmp = tmp.filter((item) => item[2] < nowTime + 15.0);
+    trails = trails.filter((item) => (nowTime - item[2]) < 7.5);
     
-    if (t == 50) {
+    if (isMoving && t0 == 50) {
         var coord = getCoord(61);
-        coord[1] -= offset[1];
-        tmp.push(vec3(coord[0], coord[1], nowTime));
+        coord[0] -= waterOffset[0];
+        coord[1] -= waterOffset[1];
+        trails.push(vec3(coord[0], coord[1], nowTime));
         console.log(coord);
     }
-    else if (t == 15) {
+    else if (isMoving && t0 == 15) {
         var coord = getCoord(56);
-        coord[1] -= offset[1];
-        tmp.push(vec3(coord[0], coord[1], nowTime));
+        coord[0] -= waterOffset[0];
+        coord[1] -= waterOffset[1];
+        trails.push(vec3(coord[0], coord[1], nowTime));
         console.log(coord);
     }
-    gl.uniform3fv(trailsLoc, flatten(tmp));
+
+    var trailBuffer = new Float32Array(300);
+
+    for (let i = 0; i < Math.min(trails.length, 100); ++i) {
+        trailBuffer[i * 3] = trails[i][0];
+        trailBuffer[i * 3 + 1] = trails[i][1];
+        trailBuffer[i * 3 + 2] = trails[i][2];
+    }
+
+    gl.useProgram(waterProgram);
+
+    gl.uniform1f(nowTimeLoc, nowTime);
+    gl.uniform2fv(offsetLoc, flatten(waterOffset));
+    gl.uniform1f(waveAmplitudeLoc, waveAmplitude);
+    gl.uniform1f(waveSpeedLoc, waveSpeed);
+    gl.uniform1f(waveLengthLoc, waveLength);
+    gl.uniform1i(applyWaveToonLoc, applyWaveToon ? 1 : 0);
+    gl.uniform1i(applyWaveFoamLoc, applyWaveFoam ? 1 : 0);
+    gl.uniform3fv(trailsLoc, trailBuffer);
+
     gl.bindBuffer(gl.ARRAY_BUFFER, waterPositionBuffer);
     gl.vertexAttribPointer(waterPosition, 3, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(waterPosition);
     gl.drawArrays(gl.TRIANGLES, 0, waterPlanePoints.length);
 
     gl.useProgram(program);
+
+    gl.uniform1i(applyCharacterToonLoc, applyCharacterToon ? 1 : 0);
+    gl.uniformMatrix4fv(nodesLoc, false, flattenMat4(nodes));
+    gl.uniformMatrix4fv(modelMatrixLoc, false, flatten(rotateY(modelRotate * 180.0 / Math.PI)));
+
     gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
     gl.vertexAttribPointer(vPosition, 3, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(vPosition);
@@ -558,25 +633,87 @@ function updateLightPosition() {
     gl.uniform3fv(lightLoc, flatten(light));
 }
 
-function addEvent() {
-    var eyeHorizontal = document.getElementById("eyeHorizontal");
-    var eyeVertical = document.getElementById("eyeVertical");
-    var lightHorizontal = document.getElementById("lightHorizontal");
-    var lightVertical = document.getElementById("lightVertical");
+var isDragging = false;
+var lastMouseX = 0.0;
+var lastMouseY = 0.0;
+var waveAmplitude = 10.0;
+var waveSpeed = 20.0;
+var waveLength = 31.4;
+var applyCharacterToon = true;
+var applyWaveToon = true;
+var applyWaveFoam = true;
 
-    eyeHorizontal.addEventListener('input', (e) => {
-        eyeRotation[0] = e.target.valueAsNumber;
-    });
-    eyeVertical.addEventListener('input', (e) => {
-        eyeRotation[1] = e.target.valueAsNumber;
-    });
-    lightHorizontal.addEventListener('input', (e) => {
+function addEvent() {
+
+    document.getElementById("lightHorizontal").addEventListener('input', (e) => {
         lightRotation[0] = e.target.valueAsNumber;
+        console.log(lightRotation);
     });
-    lightVertical.addEventListener('input', (e) => {
+    document.getElementById("lightVertical").addEventListener('input', (e) => {
         lightRotation[1] = e.target.valueAsNumber;
+        console.log(lightRotation);
     });
+    document.getElementById('waveAmplitude').addEventListener('input', (e) => {
+        waveAmplitude = e.target.valueAsNumber;
+    });
+    document.getElementById('waveSpeed').addEventListener('input', (e) => {
+        waveSpeed = e.target.valueAsNumber;
+    });
+    document.getElementById('waveLength').addEventListener('input', (e) => {
+        waveLength = e.target.valueAsNumber;
+    });
+    document.getElementById('applyCharacterToon').addEventListener('change', (e) => {
+        applyCharacterToon = e.target.checked;
+    });
+    var foam = document.getElementById('foam');
+    document.getElementById('applyWaveToon').addEventListener('change', (e) => {
+        applyWaveToon = e.target.checked;
+        foam.style.visibility = applyWaveToon ? 'visible' : 'hidden';
+    });
+    document.getElementById('applyFoam').addEventListener('change', (e) => {
+        applyWaveFoam = e.target.checked;
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+        if (!isDragging)
+            return;
+
+        var rect = canvas.getBoundingClientRect();
+        var x = (e.clientX - lastMouseX) / rect.width;
+        var y = (e.clientY - lastMouseY) / rect.height;
+
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+
+        eyeRotation[0] += x * Math.PI * 2.0;
+        eyeRotation[1] = clamp(eyeRotation[1] + y * 1.2, -0.01, 0.8);
+        modelTargetRotate = -eyeRotation[0] - Math.PI * 0.5;
+    })
+
+    canvas.addEventListener('mousedown', (e) => {
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY
+        isDragging = true;
+    });
+    canvas.addEventListener('mouseup', (e) => isDragging = false);
+    window.addEventListener('mouseup', (e) => isDragging = false);
+
+    window.addEventListener('keydown', (e) => {
+        if (e.key =='w' || e.key == 'W')
+            isMoving = true;
+    })
+    window.addEventListener('keyup', (e) => {
+        if (e.key =='w' || e.key == 'W')
+            isMoving = false;
+    })
 }
+
+var waveAmplitudeLoc;
+var waveSpeedLoc;
+var waveLengthLoc;
+var applyCharacterToonLoc;
+var applyWaveToonLoc;
+var applyWaveFoamLoc;
 
 function setUniformLocation() {
     gl.useProgram(waterProgram);
@@ -586,11 +723,18 @@ function setUniformLocation() {
     offsetLoc = gl.getUniformLocation(waterProgram, "offset");
     waterLightLoc = gl.getUniformLocation(waterProgram, "lightPosition");
     waterEyeLoc = gl.getUniformLocation(waterProgram, "eyePosition");
+    waveAmplitudeLoc = gl.getUniformLocation(waterProgram, "waveAmplitude");
+    waveSpeedLoc = gl.getUniformLocation(waterProgram, "waveSpeed");
+    waveLengthLoc = gl.getUniformLocation(waterProgram, "waveLength");
+    applyWaveToonLoc = gl.getUniformLocation(waterProgram, "isToon");
+    applyWaveFoamLoc = gl.getUniformLocation(waterProgram, "shouldFoam");
     gl.useProgram(program);
     modelViewMatrixLoc = gl.getUniformLocation(program, "modelViewMatrix");
+    modelMatrixLoc = gl.getUniformLocation(program, "modelMatrix");
     lightLoc = gl.getUniformLocation(program, "lightPosition");
     eyeLoc = gl.getUniformLocation(program, "eyePosition");
     nodesLoc = gl.getUniformLocation(program, "vNodes");
+    applyCharacterToonLoc = gl.getUniformLocation(program, "isToon");
 }
 
 function setConstant() {

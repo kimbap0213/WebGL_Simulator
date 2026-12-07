@@ -11,6 +11,7 @@
             attribute vec2 vCoord;
             attribute float vMaterial;
 
+            uniform mat4 modelMatrix;
             uniform mat4 modelViewMatrix;
             uniform mat4 projectionMatrix;
             uniform mat4 vNodes[100];
@@ -27,11 +28,11 @@
 
             void main() {
                 mat4 mv = getModelView();
-                vec4 position = mv * vPosition;
+                vec4 position = modelMatrix * mv * vPosition;
                 position.w = 1.0;
                 gl_Position = projectionMatrix * modelViewMatrix * position;
                 fPosition = position;
-                fNormal = normalize(vec4((mv * vec4(vNormal.xyz, 0.0)).xyz, 0.0));
+                fNormal = normalize(vec4((modelMatrix * mv * vec4(vNormal.xyz, 0.0)).xyz, 0.0));
                 fCoord = vCoord;
                 fMaterial = vMaterial;
             }
@@ -42,11 +43,22 @@
             uniform vec3 lightPosition;
             uniform vec3 eyePosition;
             uniform sampler2D textures[6];
+            uniform bool isToon;
 
             varying vec4 fPosition;
             varying vec4 fNormal;
             varying vec2 fCoord;
             varying float fMaterial;
+
+            float get_toon(float lnd) {
+                if (lnd > 0.6)
+                    return 1.25;
+                else if (lnd > 0.2)
+                    return 0.95;
+                else if (lnd > -0.2)
+                    return 0.65;
+                return 0.45;
+            }
 
             vec4 get_texture() {
                 if (fMaterial < 0.5)
@@ -62,31 +74,48 @@
                 return texture2D(textures[5], fCoord);
             }
 
-            float get_light(float lnd) {
-                if (lnd > 0.7)
-                    return 1.7;
-                else if (lnd > 0.3)
-                    return 1.4;
-                else if (lnd > 0.1)
-                    return 1.0;
-                else if (lnd > -0.5)
-                    return 0.7;
-                return 0.5;
+            vec3 get_color(vec3 color) {
+                vec3 n = normalize(fNormal.xyz);
+                vec3 l = normalize(lightPosition);
+                vec3 i = -l;
+                vec3 r = reflect(i, n);
+                vec3 e = normalize(eyePosition - vec3(0.0, 100.0, 0.0));
+                float specularSize = 0.25;
+                float specularRoughness = 1.0;
+                float specularOpacity = 0.5;
+                float specular = clamp(pow(max(dot(r, e) - (1.0 - specularSize), 0.0), specularRoughness) * specularOpacity, 0.0, 1.0);
+                vec3 specularColor = vec3(1.0, 1.0, 1.0);
+
+                float shadowPosition = 0.0;
+                vec3 shadowColor = vec3(0.45, 0.45, 0.45);
+                vec3 shadow = mix(shadowColor, vec3(1.0), smoothstep(0.0, shadowPosition + 0.02, dot(l, n)));
+
+                vec3 fin = color * shadow;
+                fin = mix(fin, specularColor, specular);
+                return fin;
             }
 
             void main() {
                 vec3 N = normalize(fNormal.xyz);
+                N = gl_FrontFacing ? N : -N;
                 vec3 L = normalize(lightPosition);
-                vec3 E = normalize(eyePosition - fPosition.xyz);
+                vec3 E = normalize(eyePosition - vec3(0.0, 100.0, 0.0));
                 vec3 H = normalize(L + E);
 
                 vec4 texColor = get_texture();
+                vec3 color;
 
-                vec3 ambient = 0.25 * texColor.rgb;
-                vec3 diffuse = max(dot(N, L), 0.0) * texColor.rgb;
-                vec3 specular = pow(max(dot(N, H), 0.0), 32.0) * vec3(0.4, 0.4, 0.4);
+                if (isToon) {
+                    color = get_color(texColor.rgb);
+                }
+                else {
+                    vec3 ambient = 0.45 * texColor.rgb;
+                    vec3 diffuse = max(dot(N, L), 0.0) * texColor.rgb * 1.1;
+                    vec3 specular = pow(max(dot(N, H), 0.0), 32.0) * vec3(0.4, 0.4, 0.4);
+                    color = ambient + diffuse + specular;
+                }
 
-                gl_FragColor = vec4(ambient + diffuse + specular, texColor.a);
+                gl_FragColor = vec4(color, texColor.a);
             }
         </script>
         <script id="water-vertex-shader" type="x-shader/x-vertex">
@@ -97,6 +126,10 @@
             uniform mat4 projectionMatrix;
             uniform vec3 trails[100];
             uniform float nowTime;
+            
+            uniform float waveAmplitude;
+            uniform float waveSpeed;
+            uniform float waveLength;
 
             varying vec2 fCoord;
             varying vec4 fPosition;
@@ -107,28 +140,29 @@
                 float dist = length(x - trail.xy);
                 float t = nowTime - trail.z;
 
-                if (t < 0.0 || dist < 0.001 || t > 75.0)
+                if (t < 0.0 || dist < 0.001 || t > 7.5)
                     return 1;
 
                 vec2 dir = normalize(x - trail.xy);
 
-                float k = 0.1;
+                float k = 3.14 / waveLength;
                 float w = sqrt(k * 9.8);
 
-                float v = (w / k) * 20.0;
+                // float v = (w / k) * 20.0;
+                float v = (w / k) * waveSpeed;
                 float front = v * t;
 
                 if (dist > front)
                     return 1;
                     
-                float baseA = 5.0;
-                float ts = exp(-3.0 * (t / 5.0));
+                // float baseA = 10.0;
+                float ts = exp(-3.0 * (t / 3.0));
                 float ds = exp(-3.0 * (dist / 100.0));
                 float fade = smoothstep(front, max(front - 10.0, 0.0), dist);
-                float A = baseA * ts * ds * fade;
-                float Q = 0.5 / (k * baseA * max(n, 1.0));
+                float A = waveAmplitude * ts * ds * fade;
+                float Q = 0.5 / (k * waveAmplitude * max(n, 1.0));
 
-                float phase = dist * k - w * t;
+                float phase = dist * k - w * t * 3.0;
 
                 float sP = sin(phase);
                 float cP = cos(phase);
@@ -137,8 +171,8 @@
                 float y = A * sP;
 
                 position = vec4(xz.x - x.x, y, xz.y - x.y, 0.0);
-                normalT = vec3(Q * A * k * dir.x * dir.x * sP, k * A * dir.x * cP, Q * A * k * dir.x * dir.y * sP);
-                normalB = vec3(Q * A * k * dir.x * dir.y * sP, k * A * dir.y * cP, Q * A * k * dir.y * dir.y * sP);
+                normalT = vec3(-Q * A * k * dir.x * dir.x * sP, k * A * dir.x * cP, -Q * A * k * dir.x * dir.y * sP);
+                normalB = vec3(-Q * A * k * dir.x * dir.y * sP, k * A * dir.y * cP, -Q * A * k * dir.y * dir.y * sP);
                 return 0;
             }
 
@@ -146,9 +180,9 @@
                 position = vec4(0.0);
                 vec3 t = vec3(1.0, 0.0, 0.0);
                 vec3 b = vec3(0.0, 0.0, 1.0);
-
                 vec2 uv = vPosition.xz;
                 int n = 0;
+
                 for (int i = 0; i < 100; ++i) {
                     if (trails[i].z < 0.1)
                         break;
@@ -158,14 +192,11 @@
                 for (int i = 0; i < 100; ++i) {
                     if (trails[i].z < 0.1)
                         break;
-                    
                     vec4 pos;
                     vec3 norT;
                     vec3 norB;
-
                     if (get_wave(vPosition, trails[i], nowTime, float(n), float(i + 1), pos, norT, norB) != 0)
                         continue;
-
                     position += pos;
                     t += norT;
                     b += norB;
@@ -194,24 +225,63 @@
             uniform vec3 eyePosition;
 
             uniform float planeSize;
+            uniform bool isToon;
+            uniform bool shouldFoam;
 
             varying vec2 fCoord;
             varying vec4 fPosition;
             varying vec4 fNormal;
+            
+            vec3 get_color(vec3 diffuseColor, vec3 shadowColor, vec3 specularColor, vec3 foamColor) {
+                vec3 n = normalize(fNormal.xyz);
+                vec3 l = normalize(lightPosition);
+                vec3 i = -l;
+                vec3 r = reflect(i, n);
+                vec3 e = normalize(eyePosition - vec3(0.0, 100.0, 0.0));
+
+                float specularSize = 0.35;
+                float specularRoughness = 2.0;
+                float specularOpacity = 0.75;
+                float specRaw = dot(r, e) - (1.0 - specularSize);
+                float specular = clamp(pow(max(dot(r, e) - 1.0 + specularSize, 0.0), specularRoughness) * specularOpacity, 0.0, 1.0);
+
+                float shadowPosition = l.y - 0.025;
+                vec3 shadow = mix(shadowColor, vec3(1.0), smoothstep(shadowPosition, shadowPosition + 0.04, dot(l, n)));
+
+                float foam = smoothstep(2.5, 3.5, fPosition.y);
+
+                vec3 fin = diffuseColor * shadow;
+                fin = mix(fin, specularColor, specular);
+
+                if (shouldFoam)
+                    fin = mix(fin, foamColor, foam * 0.75);
+
+                return fin;
+            }
 
             void main() {
                 vec3 L = normalize(lightPosition);
                 vec3 E = normalize(eyePosition - fPosition.xyz);
                 vec3 H = normalize(L + E);
                 vec3 N = fNormal.xyz;
+                vec3 color;
+                vec3 diffuseColor = vec3(0.35, 0.72, 0.96);
+                vec3 ambientColor = vec3(0.35, 0.54, 0.78);
+                vec3 specularColor = vec3(0.95, 0.98, 1.0);
+                vec3 foamColor = vec3(0.92, 0.97, 1.0);
 
-                vec3 ambient = vec3(0.15, 0.25, 0.35);
-                vec3 diffuse = max(dot(N, L), 0.0) * vec3(0.2, 0.55, 0.85);
-                float shininess = 64.0;
-                vec3 specular = pow(max(dot(N, H), 0.0), shininess) * vec3(1.0, 1.0, 1.0) * 0.8;
-                vec4 fColor = vec4(ambient + diffuse + specular, 1.0);
+                if (isToon) {
+                    color = get_color(diffuseColor, ambientColor, specularColor, foamColor);
+                }
+                else {
+                    float shininess = 48.0;
+                    vec3 ambient = ambientColor * 0.2;
+                    vec3 diffuse = max(dot(N, L), 0.0) * diffuseColor * 0.5;
+                    vec3 specular = pow(max(dot(N, H), 0.0), shininess) * specularColor * 0.5;
+                    color = ambientColor + diffuse + specular;
+                }
 
-                gl_FragColor = fColor;
+                gl_FragColor = vec4(color, 1.0);
             }
         </script>
         <script type="text/javascript" src="../Common/webgl-utils.js"></script>
@@ -221,60 +291,72 @@
     </head>
     <body>
         <div class="container">
-            <canvas id="gl-canvas" width="1024" height="1024">
+            <canvas id="gl-canvas" width="1600" height="900">
                 Oops ... your browser doesn't support the HTML5 canvas element
             </canvas>
-            <div>
-                <b>Eye</b>
-                <div class="container">
-                    <div>
-                        Vertical
-                        <br>
-                        <input id="eyeVertical" type="range" min="-1.57" max="1.57" step="0.01" value="0.00"/>
-                    </div>
-                    <div>
-                        Horizontal
-                        <br>
-                        <input id="eyeHorizontal" type="range" min="0.00" max="6.28" step="0.01" value="0.00"/>
-                    </div>
-                </div>
-                <hr>
+        </div>
+        <input type="file" id="modeling" />
+        <hr>
+        <div class="container">
+            <fieldset>
                 <b>Light</b>
                 <div class="container">
                     <div>
                         Vertical
                         <br>
-                        <input id="lightVertical" type="range" min="-3.14" max="3.14" step="0.01" value="0.00"/>
+                        <input id="lightVertical" type="range" min="-3.14" max="3.14" step="0.01" value="0.60"/>
                     </div>
                     <div>
                         Horizontal
                         <br>
-                        <input id="lightHorizontal" type="range" min="0.00" max="6.28" step="0.01" value="0.00"/>
+                        <input id="lightHorizontal" type="range" min="0.00" max="6.28" step="0.01" value="1.60"/>
                     </div>
                 </div>
-                <hr>
-                <b>Extra Option</b>
+            </fieldset>
+            <fieldset>
+                <b>Wave</b>
                 <div class="container">
                     <div>
-                        Original Normal
-                        <input id="applyOriginalNormal" type="checkbox"/>
+                        Amplitude
+                        <br>
+                        <input id="waveAmplitude" type="range" min="0.0" max="50.0" step="1.0" value="10.0"/>
                     </div>
                     <div>
-                        Original Texture
-                        <input id="applyOriginalTexture" type="checkbox"/>
+                        Speed
+                        <br>
+                        <input id="waveSpeed" type="range" min="0.0" max="50.0" step="1.0" value="20.0"/>
                     </div>
                     <div>
-                        Enable Shading
-                        <input id="applyShading" type="checkbox" checked/>
+                        Wave Length
+                        <br>
+                        <input id="waveLength" type="range" min="0.1" max="62.8" step="0.1" value="31.4"/>
                     </div>
                 </div>
-            </div>
+            </fieldset>
+            <fieldset>
+                <b>Shading</b>
+                <div>
+                    <div class="container">
+                        Character Toon Shading
+                        <input id="applyCharacterToon" type="checkbox" checked/>
+                    </div>
+                    <div class="container">
+                        Wave Toon Shading
+                        <br>
+                        <input id="applyWaveToon" type="checkbox" checked/>
+                    </div>
+                    <div id="foam" class="container">
+                        Wave Foam Shading
+                        <br>
+                        <input id="applyFoam" type="checkbox" checked/>
+                    </div>
+                </div>
+            </fieldset>
         </div>
-        <input type="file" id="modeling" />
         <style>
             .container {
                 display: flex;
-                gap: 12px;
+                gap: 4px;
             }
         </style>
     </body>
