@@ -497,13 +497,13 @@ function render() {
     gl.uniform2fv(offsetLoc, flatten(offset));
     tmp = tmp.filter((item) => item[2] < nowTime + 15.0);
     
-    if (t == 55) {
+    if (t == 50) {
         var coord = getCoord(61);
         coord[1] -= offset[1];
         tmp.push(vec3(coord[0], coord[1], nowTime));
         console.log(coord);
     }
-    else if (t == 22) {
+    else if (t == 15) {
         var coord = getCoord(56);
         coord[1] -= offset[1];
         tmp.push(vec3(coord[0], coord[1], nowTime));
