@@ -50,16 +50,6 @@
             varying vec2 fCoord;
             varying float fMaterial;
 
-            float get_toon(float lnd) {
-                if (lnd > 0.6)
-                    return 1.25;
-                else if (lnd > 0.2)
-                    return 0.95;
-                else if (lnd > -0.2)
-                    return 0.65;
-                return 0.45;
-            }
-
             vec4 get_texture() {
                 if (fMaterial < 0.5)
                     return texture2D(textures[0], fCoord);
